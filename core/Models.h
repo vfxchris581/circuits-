@@ -39,7 +39,7 @@ void evalJfet(const JfetModel&, const double* v, double* i, double* g);         
 void evalMosfet(const MosfetModel&, const double* v, double* i, double* g);              // gs, ds
 
 constexpr double kVt = 0.025852;
-double limExp(double x, double& d);       // exp with a linear continuation above x = 60
+double fastExp(double); double fastLog(double);   // the kernel's own exp and log, exposed for testing
 double potTaper(const std::string& model, double pos);
 
 } // namespace gcl

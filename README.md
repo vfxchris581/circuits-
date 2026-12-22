@@ -61,7 +61,7 @@ GitHub Actions builds the Windows installer and the universal macOS DMG on every
 
 ## Older Macs
 
-Turn on **Light graphics**, use 1x or 2x oversampling, and raise the audio buffer to 128 or 256 samples. Processor use depends on the number of tubes and transistors; the CPU figure at the top right is live.
+The solver uses AVX2 when the processor has it (every 2015 Mac does). If you hear dropouts, turn on **Light graphics**, use 1x or 2x oversampling, and raise the audio buffer to 128 or 256 samples. Processor use depends on the number of tubes and transistors; the CPU figure at the top right is live.
 
 ## Third-party software
 

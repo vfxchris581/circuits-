@@ -6,7 +6,7 @@
 // ports to be solved at each sample:   v = p + K i(v)   by Newton's method.
 // Nothing is approximated by the reduction; see tests for the comparison against ngspice.
 #pragma once
-#include "Models.h"
+#include "Kernel.h"
 #include <complex>
 #include <memory>
 
@@ -19,7 +19,7 @@ struct Netlist {
     struct React { int a, b; bool cap; double val, r; int key; };  // C or L with series resistance
     struct Winding { int a, b, core; double turns; };              // v(a)-v(b) = turns * v(core)
     struct Source { int a, b; double amps; double freq; bool input; };   // current injected into a
-    enum class Dev { Triode, Pentode, Diode, Bjt, Jfet, Mosfet, OpAmp, Core, Vcr };
+    using Dev = gcl::Dev;
     struct Port { int sp, sn, ip, in; };
     struct Device { Dev type; int uid; const void* model; double p0 = 0, p1 = 0, p2 = 0; std::vector<Port> ports; };
     int nodes = 1;
@@ -36,7 +36,6 @@ struct DeviceReading { int uid; std::string name, model; std::vector<std::pair<s
 
 class Engine {
 public:
-    static constexpr int kMaxPorts = 48;
     // sampleRate is the rate process() will be called at (after oversampling).
     // Returns null and sets error if the circuit has no valid operating point.
     static std::unique_ptr<Engine> build(const Circuit&, double sampleRate, std::string& error, const Engine* carryStateFrom = nullptr);
@@ -49,6 +48,7 @@ public:
     // Newton stopping point. The last step is a full second-order correction, so the remaining error is
     // roughly the square of this. The live setting is checked against ngspice in tests/.
     double tolAbs = 1e-4, tolRel = 1e-5;
+    void useKernel(const Kernel& k) { kern = &k; makeBatches(); }     // tests compare the instruction-set builds
     int numUnknowns() const { return n; }
     double sampleRate() const { return fs; }
     double fullScale() const { return ref; }           // output jack volts at 0 dBFS
@@ -68,18 +68,23 @@ private:
     Netlist net; double fs = 48000, ref = 1; int n = 0, nn = 0, np = 0, ns = 0, nz = 0, inIdx = -1;
     std::string signature;
     std::vector<int> devAt;                            // first port of each device
-    Vec P, K, S, Sk, Y, Yk, Xz, Xk;                    // reduced matrices (row-major)
-    Vec s, z, v, vPrev, cur, dcX; std::vector<double> coreFlux, coreV, coreFluxDc, phase, dphase; std::vector<int> acIdx;
+    int rowsP = 0, rowsS = 0; Vec P, K, S, Sk, Y, Yk, Xz, Xk;   // reduced matrices; P K S Sk are column-major with padded columns
+    std::vector<KernelDev> kdev; const Kernel* kern = &kernel();
+    struct alignas(32) BatchBytes { char b[kBatchBytes]; }; std::vector<BatchBytes> batches; int tubes = 0; void makeBatches();
+    KernelView kview(bool dc) const;
+    Vec s, sNext, z, v, vPrev, vPrev2, cur, dcX; std::vector<double> coreFlux, coreV, coreFluxDc, phase, dphase; std::vector<int> acIdx;
     int constIdx = 0; double lastOut = 0;
     std::vector<double> dcG;                           // device conductance blocks at the operating point
+    struct Junction { int port; double sign, knee; }; std::vector<Junction> junctions;
+    struct Rest { Vec s, v, flux, fluxV; } rest; long stuck = 0;   // settled state, kept for recovery
     long fails = 0, iters = 0, ticks = 0;
 
     void probeAll(double*, int) const;
     Vec assemble(double T, bool dc) const;             // system matrix
     bool reduce(double T, bool dc);
     bool solveDc(std::string& error);
-    void evalDevices(const double* v, double* i, double* G, bool dc) const;
-    int newton(const double* p, double* v, double* i, const double* k, bool dc, int maxIt, double tolA, double tolR) const;
+    void evalDevices(const double* v, double* i, double* G, bool dc) const { kern->eval(kview(dc), v, i, G); }
+    int newton(const double* p, double* v, double* i, bool dc, int maxIt, double tolA, double tolR) const { return kern->newton(kview(dc), p, v, i, maxIt, tolA, tolR); }
     std::vector<std::complex<double>> acSolve(double hz, const std::vector<std::complex<double>>& rhs) const;
 };
 

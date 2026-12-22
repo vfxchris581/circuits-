@@ -1,6 +1,9 @@
 #include "Models.h"
 #include <algorithm>
 #include <cmath>
+#include <math.h>
+#include <string.h>
+#include "Devices.inl"
 
 namespace gcl {
 
@@ -106,79 +109,14 @@ void applyModelDefaults(Component& c) {
     if (c.kind == Kind::Resistor) c.params["vcr"] = pick(resistors(), c.model).vcr;
 }
 
-double limExp(double x, double& d) {
-    if (x > 60) { const double e = std::exp(60.0); d = e; return e * (1 + x - 60); }
-    return d = std::exp(x);
-}
-static inline double softplus(double x, double& sig) {
-    if (x > 35) { sig = 1; return x; }
-    if (x < -35) { double e = std::exp(x); sig = e; return e; }
-    double e = std::exp(x); sig = e / (1 + e); return std::log1p(e);
-}
-static inline void gridCurrent(double gg, double gx, double gc, double v, double& i, double& g) {
-    double s, l = softplus(gc * v, s) / gc;
-    if (l < 1e-9) { i = g = 0; return; }
-    double p = gg * std::pow(l, gx); i = p; g = gx * p / l * s;
-}
-void evalTriode(const TriodeModel& m, const double* v, double* i, double* g) {
-    gridCurrent(m.gg, m.gx, m.gc, v[0], i[0], g[0]); g[1] = 0;
-    const double vp = v[1];
-    if (vp <= 0) { i[1] = 0; g[2] = 0; g[3] = 0; return; }
-    const double s2 = m.kvb + vp * vp, s = std::sqrt(s2);
-    double sg; const double l = softplus(m.kp * (1 / m.mu + v[0] / s), sg);
-    const double e = vp / m.kp * l;
-    if (e < 1e-12) { i[1] = 0; g[2] = 0; g[3] = 0; return; }
-    const double ip = 2 * std::pow(e, m.ex) / m.kg, d = m.ex * ip / e;
-    i[1] = ip; g[2] = d * vp * sg / s; g[3] = d * (l / m.kp - vp * vp * sg * v[0] / (s * s2));
-}
-void evalPentode(const PentodeModel& m, double n, const double* v, double* i, double* g) {
-    for (int k = 0; k < 9; ++k) g[k] = 0;
-    gridCurrent(m.gg * n, m.gx, m.gc, v[0], i[0], g[0]);
-    i[1] = i[2] = 0;
-    const double vs = v[1], vp = std::max(v[2], 0.0);
-    if (vs <= 0.01) return;
-    double sg; const double l = softplus(m.kp * (1 / m.mu + v[0] / vs), sg), e = vs / m.kp * l;
-    if (e < 1e-12) return;
-    const double b = 2 * n * std::pow(e, m.ex), db = m.ex * b / e, eg = sg, es = l / m.kp - sg * v[0] / vs;
-    const double at = std::atan(vp / m.kvb), h = at * (1 + m.lam * vp) / m.kg;
-    const double dh = (v[2] > 0) ? ((1 + m.lam * vp) * m.kvb / (m.kvb * m.kvb + vp * vp) + at * m.lam) / m.kg : 0;
-    i[2] = b * h; g[6] = db * eg * h; g[7] = db * es * h; g[8] = b * dh;
-    const double x = std::exp(-vp / (0.12 * vs)), q = (1 + 3 * x) / m.kg2;
-    i[1] = b * q; g[3] = db * eg * q; g[4] = db * es * q + b * 3 * x * vp / (0.12 * vs * vs) / m.kg2;
-    g[5] = (v[2] > 0) ? -b * 3 * x / (0.12 * vs) / m.kg2 : 0;
-}
-void evalDiode(const DiodeModel& m, double v, double& i, double& g) {
-    if (m.perv > 0) { if (v <= 0) { i = g = 0; } else { double r = std::sqrt(v); i = m.perv * v * r; g = 1.5 * m.perv * r; } return; }
-    double d; const double nv = m.n * kVt; double e = limExp(v / nv, d);
-    i = m.is * (e - 1); g = m.is * d / nv;
-    if (m.bv > 0) { const double w = 0.05; double z = limExp((-v - m.bv) / w, d); i -= 5e-3 * z; g += 5e-3 * d / w; }
-}
-void evalBjt(const BjtModel& m, const double* vin, double* i, double* g) {
-    const double sgn = m.pnp ? -1 : 1, be = sgn * vin[0], bc = sgn * vin[1], nv = m.nf * kVt;
-    double de, dc; const double f = m.is * (limExp(be / nv, de) - 1), r = m.is * (limExp(bc / nv, dc) - 1);
-    const double gf = m.is * de / nv, gr = m.is * dc / nv;
-    const double ea = std::max(0.1, 1 - bc / m.vaf), dea = (1 - bc / m.vaf > 0.1) ? -1 / m.vaf : 0;
-    const double ct = (f - r) * ea;
-    i[0] = sgn * (f / m.bf + ct); g[0] = gf / m.bf + gf * ea; g[1] = -gr * ea + (f - r) * dea;
-    i[1] = sgn * (r / m.br - ct); g[2] = -gf * ea;            g[3] = gr / m.br + gr * ea - (f - r) * dea;
-}
-void evalJfet(const JfetModel& m, const double* v, double* i, double* g) {
-    double d; const double e = limExp(v[0] / kVt, d); i[0] = 1e-14 * (e - 1); g[0] = 1e-14 * d / kVt; g[1] = 0;
-    const double beta = m.idss / (m.vp * m.vp);
-    const bool rev = v[1] < 0; const double vds = std::abs(v[1]), ov = (rev ? v[0] - v[1] : v[0]) - m.vp;
-    double id = 0, gm = 0, gd = 0;
-    if (ov > 0) {
-        const double cl = 1 + m.lam * vds;
-        if (vds < ov) { const double q = 2 * ov * vds - vds * vds; id = beta * q * cl; gm = beta * 2 * vds * cl; gd = beta * ((2 * ov - 2 * vds) * cl + q * m.lam); }
-        else { id = beta * ov * ov * cl; gm = beta * 2 * ov * cl; gd = beta * ov * ov * m.lam; }
-    }
-    if (! rev) { i[1] = id; g[2] = gm; g[3] = gd; } else { i[1] = -id; g[2] = -gm; g[3] = gm + gd; }
-}
-void evalMosfet(const MosfetModel& m, const double* v, double* i, double* g) {
-    const JfetModel j { "", m.k * m.vth * m.vth, m.vth, m.lam, 0, 0 };   // same square law
-    evalJfet(j, v, i, g); i[0] = 0; g[0] = 0;
-    if (v[1] < 0) { double d; const double e = limExp(-v[1] / kVt, d); i[1] -= 1e-13 * (e - 1); g[3] += 1e-13 * d / kVt; }   // body diode
-}
+void evalTriode(const TriodeModel& m, const double* v, double* i, double* g) { dTriode(m, v, i, g); }
+void evalPentode(const PentodeModel& m, double n, const double* v, double* i, double* g) { dPentode(m, n, v, i, g); }
+void evalDiode(const DiodeModel& m, double v, double& i, double& g) { dDiode(m, v, i, g); }
+void evalBjt(const BjtModel& m, const double* v, double* i, double* g) { dBjt(m, v, i, g); }
+void evalJfet(const JfetModel& m, const double* v, double* i, double* g) { dJfet(m, v, i, g); }
+void evalMosfet(const MosfetModel& m, const double* v, double* i, double* g) { dMosfet(m, v, i, g); }
+double fastExp(double x) { return fexp(x); }
+double fastLog(double x) { return flog(x); }
 double potTaper(const std::string& t, double p) {
     p = std::clamp(p, 0.0, 1.0);
     auto audio = [](double x) { return (std::pow(81.0, x) - 1) / 80; };   // 10% of the track at mid rotation

@@ -149,106 +149,22 @@ bool Engine::reduce(double T, bool dc) {
         z_.assign((size_t) (rows * nz), 0); k_.assign((size_t) (rows * np), 0);
         for (int r = 0; r < rows; ++r) { for (int c = 0; c < nz; ++c) z_[(size_t) (r * nz + c)] = f(r, c); for (int c = 0; c < np; ++c) k_[(size_t) (r * np + c)] = f(r, nz + c); } };
     std::vector<Netlist::Port> ports; for (auto& d : net.dev) for (auto& p : d.ports) ports.push_back(p);
-    split(P, K, np, [&](int r, int c) { return at(c, ports[(size_t) r].sp) - at(c, ports[(size_t) r].sn); });
-    split(S, Sk, ns, [&](int r, int c) { auto& e = net.react[(size_t) r]; return cp[(size_t) r].sv * (at(c, e.a) - at(c, e.b)) + (c == r ? cp[(size_t) r].ss : 0.0); });
+    auto columns = [&](Vec& z_, Vec& k_, int rows, int stride, auto f) { z_.assign((size_t) (stride * nz), 0); k_.assign((size_t) (stride * np), 0); for (int r = 0; r < rows; ++r) { for (int c = 0; c < nz; ++c) z_[(size_t) (c * stride + r)] = f(r, c); for (int c = 0; c < np; ++c) k_[(size_t) (c * stride + r)] = f(r, nz + c); } };
+    rowsP = padded(np); rowsS = padded(ns);
+    columns(P, K, np, rowsP, [&](int r, int c) { return at(c, ports[(size_t) r].sp) - at(c, ports[(size_t) r].sn); });
+    columns(S, Sk, ns, rowsS, [&](int r, int c) { auto& e = net.react[(size_t) r]; return cp[(size_t) r].sv * (at(c, e.a) - at(c, e.b)) + (c == r ? cp[(size_t) r].ss : 0.0); });
     split(Y, Yk, 1, [&](int, int c) { double t = 0; for (auto& o : net.outs) t += o.second * at(c, o.first); return t; });
     split(Xz, Xk, n, [&](int r, int c) { return cols[(size_t) c][(size_t) r]; });
     return true;
 }
 
 // ---------------------------------------------------------------- nonlinear devices
-static inline double coreCurrent(double flux, double lp, double sat, double& d) {
+static double coreCurrent(double flux, double lp, double sat, double& d) {
     const double x = flux / sat, x2 = x * x, x8 = x2 * x2 * x2 * x2;   // linear inductance plus steep saturation past the knee
     d = (1 + 9 * x8) / lp; return flux / lp * (1 + x8);
 }
-void Engine::evalDevices(const double* vv, double* i, double* G, bool dc) const {
-    int cores = 0;
-    for (size_t k = 0; k < net.dev.size(); ++k) {
-        auto& d = net.dev[k]; const int a = devAt[k]; const double* u = vv + a; double* c = i + a; double* g = G + a * 3;   // 3 columns per row
-        switch (d.type) {
-            case Netlist::Dev::Triode: { double t[4]; evalTriode(*(const TriodeModel*) d.model, u, c, t); g[0] = t[0]; g[1] = t[1]; g[3] = t[2]; g[4] = t[3]; break; }
-            case Netlist::Dev::Pentode: evalPentode(*(const PentodeModel*) d.model, d.p0, u, c, g); break;
-            case Netlist::Dev::Diode: evalDiode(*(const DiodeModel*) d.model, u[0], c[0], g[0]); break;
-            case Netlist::Dev::Bjt: { double t[4]; evalBjt(*(const BjtModel*) d.model, u, c, t); g[0] = t[0]; g[1] = t[1]; g[3] = t[2]; g[4] = t[3]; break; }
-            case Netlist::Dev::Jfet: { double t[4]; evalJfet(*(const JfetModel*) d.model, u, c, t); g[0] = t[0]; g[1] = t[1]; g[3] = t[2]; g[4] = t[3]; break; }
-            case Netlist::Dev::Mosfet: { double t[4]; evalMosfet(*(const MosfetModel*) d.model, u, c, t); g[0] = t[0]; g[1] = t[1]; g[3] = t[2]; g[4] = t[3]; break; }
-            case Netlist::Dev::OpAmp: {
-                auto& m = *(const OpAmpModel*) d.model; const double th = std::tanh(d.p0 * u[0] / d.p1);
-                c[0] = d.p1 * th; g[0] = d.p0 * (1 - th * th); g[1] = g[2] = 0;
-// Output swing limits: soft-knee conductances to the actual supply pins.
-                auto clampTo = [](double x, double& gg) { const double t = x / kVt; if (t > 35) { gg = 0.05; return 0.05 * x; } const double e = std::exp(t); gg = 0.05 * e / (1 + e); return 0.05 * kVt * std::log1p(e); };
-                c[1] = clampTo(u[1] + m.headHi, g[4]); c[2] = clampTo(u[2] + m.headLo, g[8]); g[3] = g[5] = g[6] = g[7] = 0; break; }
-            case Netlist::Dev::Core: {
-                if (dc) { g[0] = 1e6; c[0] = 1e6 * u[0]; }
-                else { const double h = 0.5 / fs; double q; c[0] = coreCurrent(coreFlux[(size_t) cores] + h * (u[0] + coreV[(size_t) cores]), d.p0, d.p1, q); g[0] = q * h; }
-                ++cores; break; }
-            case Netlist::Dev::Vcr: c[0] = d.p0 * u[0] * std::abs(u[0]); g[0] = 2 * d.p0 * std::abs(u[0]); break;
-        }
-    }
-}
-
-// Newton's method on f(v) = p + K i(v) - v, with junction limiting and a residual line search.
-int Engine::newton(const double* p, double* vv, double* i, const double* k, bool dc, int maxIt, double tolA, double tolR) const {
-    double G[kMaxPorts * 3], J[kMaxPorts * kMaxPorts], f[kMaxPorts], old[kMaxPorts], step[kMaxPorts]; int piv[kMaxPorts];
-    std::fill(G, G + np * 3, 0.0);
-    auto residual = [&] { double t = 0; for (int r = 0; r < np; ++r) { double q = p[r] - vv[r]; const double* kr = k + r * np; for (int c = 0; c < np; ++c) q += kr[c] * i[c]; f[r] = q; t = std::max(t, std::abs(q)); } return t; };
-    evalDevices(vv, i, G, dc); double err = residual();
-    for (int it = 1; it <= maxIt; ++it) {
-        for (int r = 0; r < np; ++r) {
-            const double* kr = k + r * np; double* jr = J + r * np;
-            for (size_t q = 0; q < net.dev.size(); ++q) {
-                const int a = devAt[q], m = (int) net.dev[q].ports.size(); const double* g = G + a * 3;
-                if (m == 1) jr[a] = -kr[a] * g[0];
-                else if (m == 2) { jr[a] = -(kr[a] * g[0] + kr[a + 1] * g[3]); jr[a + 1] = -(kr[a] * g[1] + kr[a + 1] * g[4]); }
-                else for (int c = 0; c < 3; ++c) jr[a + c] = -(kr[a] * g[c] + kr[a + 1] * g[3 + c] + kr[a + 2] * g[6 + c]);
-            }
-            jr[r] += 1;
-        }
-        if (! luFactor(J, np, piv)) return -1;
-        std::copy(f, f + np, step); luSolve(J, np, piv, step);
-        // Limit moves up the steep part of exponential junctions.
-        bool limited = false;
-        for (size_t q = 0; q < net.dev.size(); ++q) {
-            const auto t = net.dev[q].type; const int a = devAt[q], m = (int) net.dev[q].ports.size();
-            for (int c = 0; c < m; ++c) {
-                double lim = 1e9, sgn = 1, vt = kVt, crit = 0.5;
-                if (t == Netlist::Dev::Bjt) { auto& b = *(const BjtModel*) net.dev[q].model; sgn = b.pnp ? -1 : 1; vt = b.nf * kVt; crit = vt * std::log(vt / (1.4 * b.is)); }
-                else if (t == Netlist::Dev::Diode) { auto& b = *(const DiodeModel*) net.dev[q].model; if (b.perv > 0) { if (std::abs(step[a]) > 100) { step[a] = std::copysign(100.0, step[a]); limited = true; } continue; }
-                    vt = b.n * kVt; crit = vt * std::log(vt / (1.4 * b.is)); if (b.bv > 0 && vv[a] < -0.8 * b.bv) { sgn = -1; vt = 0.05; crit = b.bv; } }
-                else if (t == Netlist::Dev::Jfet && c == 0) crit = 0.6;
-                else if (t == Netlist::Dev::OpAmp) {
-                    if (c > 0) continue;     // tanh stage: never jump across its inflection point
-                    const double w = net.dev[q].p1 / net.dev[q].p0, a0 = vv[a], a1 = a0 + step[a];
-                    if (a0 * a1 < 0 && std::max(std::abs(a0), std::abs(a1)) > w) { step[a] = -a0; limited = true; }
-                    continue; }
-                else if (t == Netlist::Dev::Triode || t == Netlist::Dev::Pentode) { lim = c == 0 ? 10 : 200; if (std::abs(step[a + c]) > lim) { step[a + c] = std::copysign(lim, step[a + c]); limited = true; } continue; }
-                else if (t == Netlist::Dev::Core && ! dc) {   // steep saturation: approach it gradually
-                    size_t ci = 0; for (size_t z2 = 0; z2 < q; ++z2) ci += net.dev[z2].type == Netlist::Dev::Core;
-                    const double h = 0.5 / fs / net.dev[q].p1, x0 = coreFlux[ci] / net.dev[q].p1 + h * (vv[a] + coreV[ci]), x1 = x0 + h * step[a], cap = std::max(1.0, 1.2 * std::abs(x0));
-                    if (std::abs(x1) > cap) { step[a] = (std::copysign(cap, x1) - x0) / h; limited = true; } continue; }
-                else continue;
-                const double now = sgn * vv[a + c], next = now + sgn * step[a + c];
-                if (next > crit && next - now > 2 * vt) { const double to = now > crit ? now + vt * std::log1p((next - now) / vt) : crit; step[a + c] = sgn * (std::max(to, now) - now); limited = true; }
-            }
-        }
-        std::copy(vv, vv + np, old);
-        double big = 0; for (int r = 0; r < np; ++r) big = std::max(big, std::abs(step[r]) / (tolA + tolR * std::abs(vv[r])));
-        if (! limited && big < 1) {
-            for (int r = 0; r < np; ++r) vv[r] += step[r];
-            for (size_t q = 0; q < net.dev.size(); ++q) { const int a = devAt[q], m = (int) net.dev[q].ports.size(); for (int r = 0; r < m; ++r) for (int c = 0; c < m; ++c) i[a + r] += G[(a + r) * 3 + c] * step[a + c]; }
-            return it;
-        }
-        double a = 1; const double before = err;
-        for (int tries = 0;; ++tries) {
-            for (int r = 0; r < np; ++r) vv[r] = old[r] + a * step[r];
-            evalDevices(vv, i, G, dc); err = residual();
-            if (std::isfinite(err) && (err <= before * 1.5 || tries >= (dc ? 8 : 3) || limited)) break;
-            a *= 0.4;
-        }
-        if (! std::isfinite(err)) return -1;
-    }
-    return -1;
-}
+KernelView Engine::kview(bool dc) const { KernelView k; k.np = np; k.stride = rowsP; k.devs = (int) kdev.size(); k.dev = kdev.data(); k.K = K.data(); k.flux = coreFlux.data(); k.fluxV = coreV.data(); k.halfStep = 0.5 / fs; k.dc = dc; k.tubes = tubes; k.batches = batches.data(); return k; }
+void Engine::makeBatches() { batches.assign((size_t) (tubes + 3) / 4, {}); if (tubes) kern->batch(kdev.data(), tubes, batches.data()); }
 
 // ---------------------------------------------------------------- operating point
 bool Engine::solveDc(std::string& error) {
@@ -257,14 +173,14 @@ bool Engine::solveDc(std::string& error) {
     double a = 0, da = 0.25; int tries = 0;             // raise every supply together from zero
     if (np > 0) while (a < 1) {
         const double t = std::min(1.0, a + da); u = best;
-        for (int r = 0; r < np; ++r) p[(size_t) r] = P[(size_t) (r * nz + constIdx)] * t;
-        if (newton(p.data(), u.data(), i.data(), K.data(), true, 150, 1e-9, 1e-9) > 0) { best = u; a = t; da = std::min(0.5, da * 2); }
+        for (int r = 0; r < np; ++r) p[(size_t) r] = P[(size_t) (constIdx * rowsP + r)] * t;
+        if (newton(p.data(), u.data(), i.data(), true, 150, 1e-9, 1e-9) > 0) { best = u; a = t; da = std::min(0.5, da * 2); }
         else if ((da *= 0.3) < 1e-6 || ++tries > 200) { error = "No stable operating point was found. Check bias, supply polarity and wiring."; return false; }
     }
-    v = u; cur = i; dcX.assign((size_t) nn + 1, 0.0); std::vector<double> x((size_t) n);
+    v = u; cur = i; cur.resize((size_t) rowsP + 4); dcX.assign((size_t) nn + 1, 0.0); std::vector<double> x((size_t) n);
     for (int r = 0; r < n; ++r) { double t = Xz[(size_t) (r * nz + constIdx)]; for (int c = 0; c < np; ++c) t += Xk[(size_t) (r * np + c)] * i[(size_t) c]; x[(size_t) r] = t; if (r < nn) dcX[(size_t) r + 1] = t; if (! std::isfinite(t)) { error = "The operating point is not finite."; return false; } }
     // Reactive states from the DC solution.
-    s.assign((size_t) ns, 0.0);
+    s.assign((size_t) rowsS, 0.0); sNext = s;
     for (int k = 0; k < ns; ++k) { auto& e = net.react[(size_t) k]; const double d = dcX[(size_t) e.a] - dcX[(size_t) e.b]; s[(size_t) k] = e.cap ? 2 * e.val * fs * d : d * 1e6 / (1 + 1e6 * e.r); }
     coreFlux.clear(); coreV.clear();
     for (size_t k = 0; k < net.dev.size(); ++k) if (net.dev[k].type == Netlist::Dev::Core) {
@@ -279,9 +195,15 @@ bool Engine::solveDc(std::string& error) {
 std::unique_ptr<Engine> Engine::build(const Circuit& c, double rate, std::string& error, const Engine* carry) {
     auto e = std::unique_ptr<Engine>(new Engine); auto& q = *e; q.net = flatten(c); q.fs = rate;
     for (auto& p : c.parts) if (p.kind == Kind::Output) q.ref = std::max(1e-3, p.get("ref"));
-    for (auto& d : q.net.dev) { q.devAt.push_back(q.np); q.np += (int) d.ports.size(); }
+    std::stable_partition(q.net.dev.begin(), q.net.dev.end(), [](auto& d) { return d.type == Dev::Triode || d.type == Dev::Pentode; }); for (auto& d : q.net.dev) q.tubes += d.type == Dev::Triode || d.type == Dev::Pentode;
+    { int cores = 0; for (auto& d : q.net.dev) { q.devAt.push_back(q.np); q.kdev.push_back({ d.type, q.np, (int) d.ports.size(), d.type == Dev::Core ? cores++ : 0, d.model, d.p0, d.p1 }); q.np += (int) d.ports.size(); } }
     if (q.np > kMaxPorts) { error = "This circuit has too many tubes and semiconductors for one block (" + std::to_string(q.np) + " nonlinear ports, limit " + std::to_string(kMaxPorts) + "). Split it into two blocks."; return nullptr; }
-    q.nn = q.net.nodes - 1; q.n = q.nn + (int) q.net.wind.size(); q.ns = (int) q.net.react.size();
+    for (auto& d : q.kdev) {
+        if (d.type == Dev::Bjt) { auto& b = *(const BjtModel*) d.model; const double vt = b.nf * kVt, kn = vt * std::log(vt / (1.4 * b.is)); q.junctions.push_back({ d.at, b.pnp ? -1.0 : 1.0, kn }); q.junctions.push_back({ d.at + 1, b.pnp ? -1.0 : 1.0, kn }); }
+        else if (d.type == Dev::Diode) { auto& b = *(const DiodeModel*) d.model; if (b.perv > 0) continue; const double vt = b.n * kVt; q.junctions.push_back({ d.at, 1, vt * std::log(vt / (1.4 * b.is)) }); if (b.bv > 0) q.junctions.push_back({ d.at, -1, b.bv }); }
+        else if (d.type == Dev::Jfet) q.junctions.push_back({ d.at, 1, 0.6 }); else if (d.type == Dev::Mosfet) q.junctions.push_back({ d.at + 1, -1, 0.6 });
+    }
+    q.makeBatches(); q.nn = q.net.nodes - 1; q.n = q.nn + (int) q.net.wind.size(); q.ns = (int) q.net.react.size();
     if (q.n < 1) { error = "The circuit is empty."; return nullptr; }
     if (q.n > 400) { error = "This circuit is too large for one block. Split it into two blocks."; return nullptr; }
     q.inIdx = q.ns; q.constIdx = q.ns + 1; q.nz = q.ns + 2;
@@ -290,7 +212,8 @@ std::unique_ptr<Engine> Engine::build(const Circuit& c, double rate, std::string
     q.signature = sig.str();
     if (! q.solveDc(error)) return nullptr;
     if (! q.reduce(1 / rate, false)) { error = "The circuit equations are singular."; return nullptr; }
-    q.z.assign((size_t) q.nz, 0.0); q.vPrev = q.v;
+    q.z.assign((size_t) q.nz, 0.0); q.vPrev = q.vPrev2 = q.v;
+    q.rest = { q.s, q.v, q.coreFlux, q.coreV };
     if (carry) q.carryState(*carry);
     else {
         // Mains-powered supplies start cold: run them up here, never on the audio thread.
@@ -300,13 +223,13 @@ std::unique_ptr<Engine> Engine::build(const Circuit& c, double rate, std::string
             for (int k = 0; k < m; ++k) { q.tick(0); q.probeAll(t.data(), q.nn); for (size_t j = 0; j < x.size(); ++j) x[j] += t[j] / m; for (size_t j = 0; j < y.size(); ++j) y[j] += q.v[j] / m; for (size_t j = 0; j < fl.size(); ++j) fl[j] += q.coreFlux[j] / m; }
             q.dcX = x; q.coreFluxDc = fl; Vec tmp((size_t) q.np); q.evalDevices(y.data(), tmp.data(), q.dcG.data(), true);
         }
-        q.fails = q.iters = q.ticks = 0;
+        q.fails = q.iters = q.ticks = 0; q.rest = { q.s, q.v, q.coreFlux, q.coreV };
     }
     return e;
 }
 bool Engine::carryState(const Engine& o) {
     if (o.signature.size() != signature.size() || o.signature != signature) return false;
-    std::copy(o.s.begin(), o.s.end(), s.begin()); std::copy(o.v.begin(), o.v.end(), v.begin()); std::copy(o.vPrev.begin(), o.vPrev.end(), vPrev.begin());
+    std::copy(o.s.begin(), o.s.end(), s.begin()); std::copy(o.v.begin(), o.v.end(), v.begin()); std::copy(o.vPrev.begin(), o.vPrev.end(), vPrev.begin()); std::copy(o.vPrev2.begin(), o.vPrev2.end(), vPrev2.begin());
     std::copy(o.coreFlux.begin(), o.coreFlux.end(), coreFlux.begin()); std::copy(o.coreV.begin(), o.coreV.end(), coreV.begin()); std::copy(o.phase.begin(), o.phase.end(), phase.begin());
     lastOut = o.lastOut; return true;
 }
@@ -314,33 +237,36 @@ bool Engine::carryState(const Engine& o) {
 // ---------------------------------------------------------------- one sample
 double Engine::tick(double in) {
     ++ticks;
-    double p[kMaxPorts], guess[kMaxPorts];
-    std::copy(s.begin(), s.end(), z.begin()); z[(size_t) inIdx] = in; z[(size_t) constIdx] = 1;
+    alignas(32) double p[kMaxPorts] {}, guess[kMaxPorts];
+    std::copy(s.begin(), s.begin() + ns, z.begin()); z[(size_t) inIdx] = in; z[(size_t) constIdx] = 1;
     for (size_t k = 0; k < acIdx.size(); ++k) { z[(size_t) acIdx[k]] = std::sin(phase[k]); if ((phase[k] += dphase[k]) > 2 * kPi) phase[k] -= 2 * kPi; }
     const double* zz = z.data();
-    auto dot = [](const double* a, const double* b, int m) { double t0 = 0, t1 = 0, t2 = 0, t3 = 0; int j = 0; for (; j + 3 < m; j += 4) { t0 += a[j] * b[j]; t1 += a[j + 1] * b[j + 1]; t2 += a[j + 2] * b[j + 2]; t3 += a[j + 3] * b[j + 3]; } for (; j < m; ++j) t0 += a[j] * b[j]; return t0 + t1 + t2 + t3; };
-    for (int r = 0; r < np; ++r) { p[r] = dot(P.data() + r * nz, zz, nz); guess[r] = 2 * v[(size_t) r] - vPrev[(size_t) r]; }   // start from a straight-line prediction
+    kern->mul(P.data(), rowsP, nz, zz, p); for (int r = 0; r < np; ++r) guess[r] = 3 * (v[(size_t) r] - vPrev[(size_t) r]) + vPrev2[(size_t) r];   // start from a parabola through the last three samples
+    for (auto& j : junctions) { const double g = j.sign * guess[j.port], now = j.sign * v[(size_t) j.port]; if (g > j.knee && g > now) guess[j.port] = j.sign * std::max(now, j.knee); }   // but never extrapolate up an exponential
     if (np > 0) {
-        int it = newton(p, guess, cur.data(), K.data(), false, 24, tolAbs, tolRel);
+        int it = newton(p, guess, cur.data(), false, 24, tolAbs, tolRel);
         if (it < 0) {
             // Hard sample: walk there from the last solution. p0 is the drive for which v is exact.
             it = 24; double p0[kMaxPorts], pt[kMaxPorts], G[kMaxPorts * 3] {}, good[kMaxPorts]; std::copy(v.begin(), v.end(), good); evalDevices(good, cur.data(), G, false);
-            for (int r = 0; r < np; ++r) { double t = good[r]; for (int c = 0; c < np; ++c) t -= K[(size_t) (r * np + c)] * cur[(size_t) c]; p0[r] = t; }
+            for (int r = 0; r < np; ++r) { double t = good[r]; for (int c = 0; c < np; ++c) t -= K[(size_t) (c * rowsP + r)] * cur[(size_t) c]; p0[r] = t; }
             double t = 0, dt = 0.25; int budget = 60; bool solved = false;
             while (budget-- > 0) {
                 const double to = std::min(1.0, t + dt); for (int r = 0; r < np; ++r) { pt[r] = p0[r] + to * (p[r] - p0[r]); guess[r] = good[r]; }
-                const int k = newton(pt, guess, cur.data(), K.data(), false, 20, 1e-6, 1e-6); it += k < 0 ? 20 : k;
+                const int k = newton(pt, guess, cur.data(), false, 20, 1e-6, 1e-6); it += k < 0 ? 20 : k;
                 if (k > 0) { std::copy(guess, guess + np, good); t = to; if (t >= 1) { solved = true; break; } dt *= 2; } else dt *= 0.25;
             }
-            if (! solved) { ++fails; return lastOut; }
+            if (! solved) {
+                // Hold the output. If the circuit stays unsolvable for a few milliseconds, restart it from rest.
+                ++fails; std::copy(v.begin(), v.end(), guess); if (++stuck > (long) (fs * 0.004)) { stuck = 0; std::copy(rest.s.begin(), rest.s.end(), s.begin()); std::copy(rest.v.begin(), rest.v.end(), v.begin()); vPrev = v; vPrev2 = v; std::copy(rest.flux.begin(), rest.flux.end(), coreFlux.begin()); std::copy(rest.fluxV.begin(), rest.fluxV.end(), coreV.begin()); }
+                return lastOut; }
         }
-        iters += it;
+        iters += it; stuck = 0;
     }
     int cores = 0;
     for (size_t k = 0; k < net.dev.size(); ++k) if (net.dev[k].type == Netlist::Dev::Core) { const double u = guess[devAt[k]]; coreFlux[(size_t) cores] += 0.5 / fs * (u + coreV[(size_t) cores]); coreV[(size_t) cores++] = u; }
-    for (int r = 0; r < np; ++r) { vPrev[(size_t) r] = v[(size_t) r]; v[(size_t) r] = guess[r]; }
-    for (int r = 0; r < ns; ++r) s[(size_t) r] = dot(S.data() + r * nz, zz, nz) + dot(Sk.data() + r * np, cur.data(), np);
-    return lastOut = dot(Y.data(), zz, nz) + dot(Yk.data(), cur.data(), np);
+    for (int r = 0; r < np; ++r) { vPrev2[(size_t) r] = vPrev[(size_t) r]; vPrev[(size_t) r] = v[(size_t) r]; v[(size_t) r] = guess[r]; }
+    std::fill(sNext.begin(), sNext.end(), 0.0); kern->mul(S.data(), rowsS, nz, zz, sNext.data()); kern->mul(Sk.data(), rowsS, np, cur.data(), sNext.data()); s.swap(sNext);
+    double y = 0; for (int c = 0; c < nz; ++c) y += Y[(size_t) c] * zz[c]; for (int c = 0; c < np; ++c) y += Yk[(size_t) c] * cur[(size_t) c]; return lastOut = y;
 }
 void Engine::probe(double* out) const { probeAll(out, net.nets.count - 1); }
 void Engine::probeAll(double* out, int m) const {
