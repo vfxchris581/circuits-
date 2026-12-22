@@ -190,9 +190,10 @@ void Processor::prepareToPlay(double sr, int) {
     const juce::ScopedLock bl(buildLock); hostRate = sr; const int mb = 512;
     for (int i = 0; i < 4; ++i) over[(size_t) i].prepare(i, mb);
     mono.assign(mb, 0); dry.setSize(2, mb); wet.setSize(2, mb); sum.setSize(2, mb); juce::dsp::ProcessSpec s { sr, (juce::uint32) mb, 2 }, m1 { sr, (juce::uint32) mb, 1 };
-    cabConv.prepare(s); for (auto& c : irConv) c.prepare(s); for (int i = 0; i < 2; ++i) { tone->delay[i].prepare(s); tone->delay[i].setMaximumDelayInSamples((int) (sr * .02) + 4); tone->loNow[i] = 0; for (int c = 0; c < 2; ++c) { tone->lo[i][c].coefficients = juce::dsp::IIR::Coefficients<float>::makeHighPass(sr, 20.f); tone->hi[i][c].coefficients = juce::dsp::IIR::Coefficients<float>::makeLowPass(sr, (float) std::min(20000., sr * .45)); tone->lo[i][c].prepare(m1); tone->hi[i][c].prepare(m1); } }
+    for (int i = 0; i < 2; ++i) { tone->delay[i].prepare(s); tone->delay[i].setMaximumDelayInSamples((int) (sr * .02) + 4); tone->loNow[i] = 0; for (int c = 0; c < 2; ++c) { tone->lo[i][c].coefficients = juce::dsp::IIR::Coefficients<float>::makeHighPass(sr, 20.f); tone->hi[i][c].coefficients = juce::dsp::IIR::Coefficients<float>::makeLowPass(sr, (float) std::min(20000., sr * .45)); tone->lo[i][c].prepare(m1); tone->hi[i][c].prepare(m1); } }
     speakerNow = -1; cabKey.clear(); irKey[0].clear(); irKey[1].clear(); namBuiltValid = false; seenVersion = -1; osNow = -1;
     rebuild();                                               // so the first block already plays the right circuit
+    cabConv.prepare(s); for (auto& c : irConv) c.prepare(s); // after loading: JUCE then installs the responses here instead of later on its own thread
     reportLatency();
 }
 void Processor::processBlock(juce::AudioBuffer<float>& b, juce::MidiBuffer&) {
