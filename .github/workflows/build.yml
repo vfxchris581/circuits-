@@ -47,7 +47,7 @@ jobs:
         with: { name: GuitarCircuitLab-Windows, path: dist/*.exe, if-no-files-found: error }
   macos:
     name: macOS universal (Intel + Apple Silicon)
-    runs-on: macos-14
+    runs-on: macos-15
     steps:
       - uses: actions/checkout@v4
       - run: cmake -B build -G Xcode "-DCMAKE_OSX_ARCHITECTURES=x86_64;arm64" -DCMAKE_OSX_DEPLOYMENT_TARGET=10.15
