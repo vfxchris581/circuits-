@@ -7,6 +7,7 @@ on:
   workflow_dispatch:
 permissions:
   contents: write
+concurrency: { group: "${{ github.ref }}", cancel-in-progress: true }
 env:
   VERSION: 0.1.0
   PLUGINVAL: https://github.com/Tracktion/pluginval/releases/download/v1.0.4
@@ -47,13 +48,15 @@ jobs:
         with: { name: GuitarCircuitLab-Windows, path: dist/*.exe, if-no-files-found: error }
   macos:
     name: macOS universal (Intel + Apple Silicon)
-    runs-on: macos-15
+    runs-on: macos-15-intel
     steps:
       - uses: actions/checkout@v4
       - run: cmake -B build -G Xcode "-DCMAKE_OSX_ARCHITECTURES=x86_64;arm64" -DCMAKE_OSX_DEPLOYMENT_TARGET=10.15
       - run: cmake --build build --config Release --parallel
-      - name: Test on Apple Silicon
-        run: ctest --test-dir build -C Release --output-on-failure
+      - name: Test on a real Intel Mac
+        run: |
+          test "$(uname -m)" = x86_64; sysctl -n machdep.cpu.brand_string
+          ctest --test-dir build -C Release --verbose
       - name: Check architectures and minimum macOS
         run: |
           for f in "Standalone/Guitar Circuit Lab.app/Contents/MacOS/Guitar Circuit Lab" "VST3/Guitar Circuit Lab.vst3/Contents/MacOS/Guitar Circuit Lab"; do
@@ -61,6 +64,9 @@ jobs:
             otool -arch x86_64 -l "$b" | grep -A4 -E "LC_BUILD_VERSION|LC_VERSION_MIN_MACOSX"
             otool -arch x86_64 -l "$b" | grep -qE "(minos|version) 10\.15"
           done
+      - name: Start the app on Intel
+        run: |
+          "build/GuitarCircuitLab_artefacts/Release/Standalone/Guitar Circuit Lab.app/Contents/MacOS/Guitar Circuit Lab" & P=$!; sleep 8; kill -0 $P; kill $P
       - run: installer/make_dmg.sh build/GuitarCircuitLab_artefacts/Release "$VERSION"
       - name: Validate the VST3
         run: |
@@ -68,26 +74,26 @@ jobs:
           pluginval.app/Contents/MacOS/pluginval --strictness-level 8 --validate-in-process --skip-gui-tests --validate "$PWD/build/GuitarCircuitLab_artefacts/Release/VST3/Guitar Circuit Lab.vst3"
       - uses: actions/upload-artifact@v4
         with: { name: GuitarCircuitLab-macOS, path: dist/*.dmg, if-no-files-found: error }
-  intel-mac:
-    name: Run on a real Intel Mac
+  apple-silicon:
+    name: Run the DMG on Apple Silicon
     needs: macos
-    runs-on: macos-15-intel
+    runs-on: macos-15
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with: { name: GuitarCircuitLab-macOS }
-      - name: Open the DMG and validate the plugin on Intel
+      - name: Open the DMG, start the app, validate the plugin
         run: |
-          test "$(uname -m)" = x86_64; sysctl -n machdep.cpu.brand_string
+          test "$(uname -m)" = arm64
           hdiutil attach -quiet -mountpoint /tmp/gcl *.dmg; ditto "/tmp/gcl/Guitar Circuit Lab.vst3" "/tmp/Guitar Circuit Lab.vst3"; ditto "/tmp/gcl/Guitar Circuit Lab.app" "/tmp/Guitar Circuit Lab.app"
           curl -sSLo pv.zip "$PLUGINVAL/pluginval_macOS.zip" && unzip -q pv.zip
           pluginval.app/Contents/MacOS/pluginval --strictness-level 8 --validate-in-process --skip-gui-tests --validate "/tmp/Guitar Circuit Lab.vst3"
           "/tmp/Guitar Circuit Lab.app/Contents/MacOS/Guitar Circuit Lab" & P=$!; sleep 8; kill -0 $P; kill $P
-      - name: Engine tests on Intel
+      - name: Engine tests on Apple Silicon
         run: cmake -B build -DGCL_BUILD_APP=OFF && cmake --build build --parallel && ctest --test-dir build --output-on-failure
   release:
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [engine, windows, macos, intel-mac]
+    needs: [engine, windows, macos, apple-silicon]
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
