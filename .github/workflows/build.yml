@@ -1,0 +1,97 @@
+name: Build
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: write
+env:
+  VERSION: 0.1.0
+  PLUGINVAL: https://github.com/Tracktion/pluginval/releases/download/v1.0.4
+jobs:
+  engine:
+    name: Circuit engine vs ngspice
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y ngspice ninja-build python3-numpy
+      - run: cmake -B build -G Ninja -DGCL_BUILD_APP=OFF && cmake --build build
+      - run: ctest --test-dir build --output-on-failure
+      - run: python3 tests/compare_spice.py build/gcl_cli
+  windows:
+    name: Windows 10/11 x64
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+      - run: cmake -B build -G "Visual Studio 17 2022" -A x64
+      - run: cmake --build build --config Release --parallel
+      - run: ctest --test-dir build -C Release --output-on-failure
+      - name: Validate the VST3
+        shell: pwsh
+        run: |
+          Invoke-WebRequest "$env:PLUGINVAL/pluginval_Windows.zip" -OutFile pv.zip; Expand-Archive pv.zip pv
+          $p = Start-Process -Wait -PassThru -NoNewWindow pv/pluginval.exe -ArgumentList '--strictness-level 8 --validate-in-process --skip-gui-tests --validate "build/GuitarCircuitLab_artefacts/Release/VST3/Guitar Circuit Lab.vst3"'
+          exit $p.ExitCode
+      - name: Installer
+        shell: pwsh
+        run: |
+          if (-not (Get-Command iscc -ErrorAction SilentlyContinue)) { choco install innosetup -y --no-progress; $env:PATH += ';C:\Program Files (x86)\Inno Setup 6' }
+          iscc "/DVersion=$env:VERSION" "/DArtefacts=$PWD\build\GuitarCircuitLab_artefacts\Release" installer\windows.iss
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          Start-Process -Wait -FilePath (Get-ChildItem dist\*.exe).FullName -ArgumentList '/VERYSILENT /SUPPRESSMSGBOXES'
+          if (-not (Test-Path 'C:\Program Files\Guitar Circuit Lab\Guitar Circuit Lab.exe')) { throw 'app was not installed' }
+          if (-not (Test-Path 'C:\Program Files\Common Files\VST3\Guitar Circuit Lab.vst3')) { throw 'plugin was not installed' }
+      - uses: actions/upload-artifact@v4
+        with: { name: GuitarCircuitLab-Windows, path: dist/*.exe, if-no-files-found: error }
+  macos:
+    name: macOS universal (Intel + Apple Silicon)
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v4
+      - run: cmake -B build -G Xcode "-DCMAKE_OSX_ARCHITECTURES=x86_64;arm64" -DCMAKE_OSX_DEPLOYMENT_TARGET=10.15
+      - run: cmake --build build --config Release --parallel
+      - name: Test on Apple Silicon
+        run: ctest --test-dir build -C Release --output-on-failure
+      - name: Check architectures and minimum macOS
+        run: |
+          for f in "Standalone/Guitar Circuit Lab.app/Contents/MacOS/Guitar Circuit Lab" "VST3/Guitar Circuit Lab.vst3/Contents/MacOS/Guitar Circuit Lab"; do
+            b="build/GuitarCircuitLab_artefacts/Release/$f"; lipo "$b" -verify_arch x86_64 arm64
+            otool -arch x86_64 -l "$b" | grep -A4 -E "LC_BUILD_VERSION|LC_VERSION_MIN_MACOSX"
+            otool -arch x86_64 -l "$b" | grep -qE "(minos|version) 10\.15"
+          done
+      - run: installer/make_dmg.sh build/GuitarCircuitLab_artefacts/Release "$VERSION"
+      - name: Validate the VST3
+        run: |
+          curl -sSLo pv.zip "$PLUGINVAL/pluginval_macOS.zip" && unzip -q pv.zip
+          pluginval.app/Contents/MacOS/pluginval --strictness-level 8 --validate-in-process --skip-gui-tests --validate "$PWD/build/GuitarCircuitLab_artefacts/Release/VST3/Guitar Circuit Lab.vst3"
+      - uses: actions/upload-artifact@v4
+        with: { name: GuitarCircuitLab-macOS, path: dist/*.dmg, if-no-files-found: error }
+  intel-mac:
+    name: Run on a real Intel Mac
+    needs: macos
+    runs-on: macos-15-intel
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: GuitarCircuitLab-macOS }
+      - name: Open the DMG and validate the plugin on Intel
+        run: |
+          test "$(uname -m)" = x86_64; sysctl -n machdep.cpu.brand_string
+          hdiutil attach -quiet -mountpoint /tmp/gcl *.dmg; ditto "/tmp/gcl/Guitar Circuit Lab.vst3" "/tmp/Guitar Circuit Lab.vst3"; ditto "/tmp/gcl/Guitar Circuit Lab.app" "/tmp/Guitar Circuit Lab.app"
+          curl -sSLo pv.zip "$PLUGINVAL/pluginval_macOS.zip" && unzip -q pv.zip
+          pluginval.app/Contents/MacOS/pluginval --strictness-level 8 --validate-in-process --skip-gui-tests --validate "/tmp/Guitar Circuit Lab.vst3"
+          "/tmp/Guitar Circuit Lab.app/Contents/MacOS/Guitar Circuit Lab" & P=$!; sleep 8; kill -0 $P; kill $P
+      - name: Engine tests on Intel
+        run: cmake -B build -DGCL_BUILD_APP=OFF && cmake --build build --parallel && ctest --test-dir build --output-on-failure
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [engine, windows, macos, intel-mac]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { path: dist, merge-multiple: true }
+      - env: { GH_TOKEN: "${{ github.token }}" }
+        run: gh release create "$GITHUB_REF_NAME" dist/* --title "Guitar Circuit Lab $GITHUB_REF_NAME" --notes-file docs/RELEASE_NOTES.md
