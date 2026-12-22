@@ -8,16 +8,25 @@ namespace nam { class DSP; }
 
 // Everything a project file or DAW session stores, apart from host parameters.
 struct IrSlot { juce::String name; juce::MemoryBlock wav; bool on = false, invert = false; float level = 0, pan = 0, delayMs = 0, lowCut = 20, highCut = 20000; };
-struct Block { gcl::Circuit circuit; bool on = true; };
+// slot: the block's permanent home in the audio engine and its on/off host parameter; it never changes when the chain is reordered.
+struct Block { gcl::Circuit circuit; bool on = true; int slot = -1; };
+constexpr int kNamItem = 100, kCabItem = 101;      // chain entries that are not circuits
 struct Rig {
     std::vector<Block> blocks;
     gcl::CabSettings cab; bool cabOn = true; float coneDrive = 0.5f;
     IrSlot ir[2];
     juce::String namName; juce::MemoryBlock namFile; bool namOn = false; float namIn = 0, namOut = 0;
+    // `blocks` is always in playing order. The capture and the cabinet can stand anywhere between them.
+    int namAt = 99, cabAt = 99; bool cabFirst = false;       // number of circuits in front of each; 99 = after them all
+    std::vector<int> chain() const;                          // block indices, kNamItem and kCabItem, in playing order
+    void setChain(const std::vector<int>&);
+    int insert(Block, int chainPosition);                    // returns the new block's index
+    void remove(int block);
+    void place(const std::vector<int>& order);
     juce::ValueTree toTree() const;
     static bool fromTree(const juce::ValueTree&, Rig&);
 };
-constexpr int kMaxBlocks = 6, kKnobs = 32, kMaxNets = 512;
+constexpr int kMaxBlocks = 10, kKnobs = 64, kMaxNets = 512;
 
 class Processor : public juce::AudioProcessor, private juce::Thread, private juce::AsyncUpdater {
 public:
@@ -31,6 +40,9 @@ public:
     bool canUndo() const { return ! undoStack.empty(); }
     bool canRedo() const { return ! redoStack.empty(); }
     void loadCircuit(int block, gcl::Circuit);              // block == size() appends
+    int addCircuit(gcl::Circuit, const std::string& category);   // puts it where a player would; returns its index
+    void moveItem(int fromChainPos, int toChainPos);
+    juce::RangedAudioParameter* onParam(int block) const;
     juce::String loadNam(const juce::File&);                // returns an error message, or empty
     juce::String loadIr(int slot, const juce::File&);
     juce::RangedAudioParameter* knobFor(const gcl::Component&) const;
@@ -43,7 +55,8 @@ public:
     struct Analysis { int block = -1; std::vector<float> hz, db, phase; gcl::Harmonics harm; double zin = 0, zout = 0; juce::uint32 stamp = 0; };
     std::shared_ptr<const Analysis> analysis() const;
     void requestAnalysis(int block, double hz, double volts);
-    const std::atomic<float>* netVolts(int block) const { return volts[(size_t) block].data(); }
+    const std::atomic<float>* netVolts(int block) const { return volts[(size_t) slotOf(block)].data(); }
+    int slotOf(int block) const { return block >= 0 && block < (int) model.blocks.size() ? juce::jlimit(0, kMaxBlocks - 1, model.blocks[(size_t) block].slot) : 0; }
     std::atomic<float> inPeak { 0 }, outPeak { 0 }, cpu { 0 }; std::atomic<int> buildCount { 0 }; std::atomic<bool> building { false };
     static constexpr int kScope = 1 << 15; std::vector<std::atomic<float>> scopeIn = std::vector<std::atomic<float>>(kScope), scopeOut = std::vector<std::atomic<float>>(kScope); std::atomic<int> scopePos { 0 };
     juce::AudioProcessorValueTreeState params;
@@ -66,10 +79,11 @@ public:
 private:
     struct NamSlot; struct Tone;
     void run() override; void handleAsyncUpdate() override { reportLatency(); } void reportLatency();
-    void assignKnobs(Rig&, bool pushValues); void commit();
+    void assignKnobs(Rig&, bool pushValues); void assignSlots(Rig&); void commit();
     void rebuild(); void analyse();
     double knobValue(const gcl::Component&) const;
     void refreshImpulses(const Rig&, double rate);
+    void cabinetStage(int n, double sr);
     void processChunk(juce::AudioBuffer<float>&, int start, int n);
 
     Rig model; std::vector<juce::String> undoStack, redoStack; juce::String lastMerge; juce::uint32 lastEditMs = 0;
@@ -82,9 +96,10 @@ private:
     std::array<gcl::LiveCircuit, kMaxBlocks> live; std::array<std::atomic<bool>, kMaxBlocks> active {}; std::array<std::atomic<float>, kMaxBlocks> refVolts {}; std::array<std::vector<std::atomic<float>>, kMaxBlocks> volts;
     struct Built { std::string text; std::vector<double> knobs; double rate = 0; }; std::array<Built, kMaxBlocks> built;
     std::atomic<double> hostRate { 0 }; std::atomic<int> wantOs { 1 }, namLatency { 0 }; int namLatencyBuilt = 0;
-    std::array<gcl::Oversampler, 4> over; std::vector<double> mono; int osNow = -1;
+    std::array<std::array<gcl::Oversampler, 4>, 3> over; std::atomic<int> segments { 1 };    /* the capture and cabinet can split the circuits into three runs */ std::vector<double> mono; int osNow = -1;
     std::array<std::atomic<float>*, kMaxBlocks> blockOn {}; std::atomic<float>*pIn = nullptr, *pOut = nullptr, *pGate = nullptr, *pOs = nullptr; std::array<juce::RangedAudioParameter*, kKnobs> knob {};
-    std::array<float, kMaxBlocks> mixOn {}; double gateEnv = 0, gateGain = 1, gIn = 1, gOut = 1;
+    std::array<float, kMaxBlocks> mixOn {}; std::array<double, kMaxBlocks> preGain {}; std::array<double, 3> endGain { 1, 1, 1 };
+    std::array<std::atomic<bool>, kMaxBlocks> lowVolt {}, speakerLevel {}; std::atomic<juce::uint64> order { ~0ull }, orderUsed { ~0ull }; double chainGain = 1;   /* order: 4 bits per entry */ double gateEnv = 0, gateGain = 1, gIn = 1, gOut = 1;
 
     std::atomic<NamSlot*> namPending { nullptr }, namRetired { nullptr }; NamSlot* namCur = nullptr; juce::MemoryBlock namBuilt; double namBuiltRate = 0; bool namBuiltValid = false;
     std::atomic<bool> namOn { false }, cabOn { true }, irOn[2] {}; std::atomic<float> namInG { 1 }, namOutG { 1 }, cone { .5f }; float namMix = 0, cabMix = 1, mixOnCab = 1, irMix[2] {};

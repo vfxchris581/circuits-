@@ -93,6 +93,8 @@ const std::vector<BbdModel>& bbds() {
     return t; }
 const std::vector<EchoModel>& echoes() { static const std::vector<EchoModel> t { { "PT2399", 16384, .0297, 11.46e-6, 2.2 } }; return t; }
 const std::vector<DividerModel>& dividers() { static const std::vector<DividerModel> t { { "CD4013 divide by 2", 2 }, { "CD4013 divide by 4", 4 } }; return t; }
+const std::vector<ReverbModel>& reverbs() { static const std::vector<ReverbModel> t { { "Plate program", .8, .002, .4, 6, 1.5 }, { "Room program", .5, .004, .2, 1.8, 1.5 }, { "Hall program", 1.55, .022, .9, 12, 1.5 } }; return t; }
+const std::vector<TankModel>& tanks() { static const std::vector<TankModel> t { { "Long tank, 3 springs", .066, 3.0, .22, 1.27e-3, .81, .36, 200 }, { "Medium tank, 3 springs", .046, 2.2, .22, 1.27e-3, .81, .36, 200 }, { "Short tank, 3 springs", .033, 1.5, .2, 1.27e-3, .81, .36, 200 } }; return t; }
 const std::vector<CapModel>& caps() {
     static const std::vector<CapModel> t { { "Film", 0.05, 1e11 }, { "Ceramic", 0.5, 1e10 }, { "Electrolytic", 1.5, 1e8 }, { "Silver mica", 0.1, 1e12 }, { "Paper in oil", 2, 1e9 }, { "Tantalum", 2, 2e8 } };
     return t;
@@ -109,7 +111,7 @@ std::vector<std::string> modelNames(Kind k) {
         case Kind::Jfet: all(jfets()); break;       case Kind::Mosfet: all(mosfets()); break;
         case Kind::OpAmp: all(opamps()); break;     case Kind::Capacitor: all(caps()); break;
         case Kind::Resistor: all(resistors()); break; case Kind::Ota: all(otas()); break; case Kind::Opto: all(optos()); break;
-        case Kind::Bbd: all(bbds()); break; case Kind::EchoChip: all(echoes()); break; case Kind::Divider: all(dividers()); break;
+        case Kind::Bbd: all(bbds()); break; case Kind::EchoChip: all(echoes()); break; case Kind::Divider: all(dividers()); break; case Kind::ReverbChip: all(reverbs()); break; case Kind::SpringTank: all(tanks()); break;
         case Kind::Pot: r = { "Audio", "Linear", "Reverse audio" }; break;
         default: break;
     }

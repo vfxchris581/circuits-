@@ -12,3 +12,10 @@ See the README for what is included, what is not built yet, and how accuracy was
 - 17 new pedals: Klon, Bluesbreaker and DS-1-style drives, compressor, noise gate, buffer, five-band EQ, wah, phaser, flanger, chorus, tremolo, analog delay, digital echo, reverb, octave up, sub-octave.
 - New parts: bucket-brigade delays, PT2399, transconductance amps, optocouplers, flip-flop dividers, net labels.
 - The solver handles oscillators and trigger circuits.
+
+## 0.3.0
+
+- Hiwatt, Orange and Dumble-style preamps and power amps.
+- Drag any circuit, the NAM capture or the cabinet to any place in the chain; up to ten circuits.
+- New digital reverb (plate, room, hall) and tube spring reverb. They replace the earlier three-chip reverb, which sounded like separate echoes.
+- Time effects are now added after the preamp instead of in front of it, and bypass follows its circuit when moved.

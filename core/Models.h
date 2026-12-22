@@ -15,6 +15,8 @@ struct OtaModel { std::string name; double is, gain; };                         
 struct OptoModel { std::string name; double is, n, g1, gamma, dark, attack, release; };   // g1: cell conductance at 1 mA
 struct BbdModel { std::string name; int stages; double sat; };                 // sat: volts of swing where the output flattens
 struct EchoModel { std::string name; int cells; double base, perOhm, sat; };   // delay = base + perOhm * R(time pin)
+struct ReverbModel { std::string name; double size, predelay, tmin, tmax, sat; };
+struct TankModel { std::string name; double trip, t60, gain, lin, rin, lout, rout; };   // round trip s; coils H and ohm
 struct DividerModel { std::string name; int ratio; };
 struct CapModel { std::string name; double esr, leak; };
 struct ResModel { std::string name; double vcr, tol; };
@@ -26,7 +28,7 @@ const std::vector<BjtModel>& bjts();
 const std::vector<JfetModel>& jfets();
 const std::vector<MosfetModel>& mosfets();
 const std::vector<OpAmpModel>& opamps();
-const std::vector<OtaModel>& otas(); const std::vector<OptoModel>& optos(); const std::vector<BbdModel>& bbds(); const std::vector<EchoModel>& echoes(); const std::vector<DividerModel>& dividers();
+const std::vector<OtaModel>& otas(); const std::vector<OptoModel>& optos(); const std::vector<BbdModel>& bbds(); const std::vector<EchoModel>& echoes(); const std::vector<DividerModel>& dividers(); const std::vector<ReverbModel>& reverbs(); const std::vector<TankModel>& tanks();
 const std::vector<CapModel>& caps();
 const std::vector<ResModel>& resistors();
 

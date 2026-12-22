@@ -260,11 +260,17 @@ Circuit bbdDelay() {
     b.pot("Repeats", 50e3, .45, "Linear", 72, 34, 3, "VB", "rg", "w"); b.R(24e3, 40, 32, 2, "rg", "x"); b.pot("Mix", 50e3, .5, "Linear", 77, 30, 3, "VB", "mw", "w"); b.R(22e3, 80, 19, 0, "mw", "m"); b.R(22e3, 80, 8, 0, "s", "m"); b.amp("TL072", 87, 20, "VB", "m", "o"); b.R(22e3, 87, 13, 0, "m", "o"); b.level(93, "o", 1, 100e3, "Level", 1); return b.done();
 }
 Circuit reverb() {
-    Pedal b("Chip reverb (three PT2399s)", "Three short digital delays of different lengths feed one another, as in the small reverb modules used in pedals. Decay sets how much returns to the start. A compact room, denser at higher Decay.");
-    b.labels.push_back("DRY"); b.labels.push_back("FB"); b.buffer("TL072", "DRY"); const double rt[] = { 390, 1500, 3000 };
-    for (int k = 0; k < 3; ++k) { const int x = 22 + 30 * k; const std::string t = std::to_string(k), n = "n" + t, s = "s" + t, o = "o" + t; b.R(k ? 47e3 : 22e3, x, 14, 0, "DRY", n); b.R(33e3, x, 26, 0, "FB", n); if (k) b.R(33e3, x - 6, 20, 0, "o" + std::to_string(k - 1), n); b.amp("TL072", x + 7, 21, "VB", n, s); b.R(22e3, x + 7, 14, 0, n, s); b.C(1.5e-9, x + 7, 11, 0, n, s); b.put(Kind::EchoChip, "", "PT2399", x + 13, 21, 0, { s, o, "t" + t }); b.R(rt[k], x + 16, 25, 1, "t" + t, "0"); b.R(k == 2 ? 27e3 : 56e3, x + 12, 36, 0, o, "fs"); b.R(47e3, x + 17, 42, 0, o, "ws"); }
-    b.amp("TL072", 40, 48, "VB", "fs", "fo"); b.R(22e3, 40, 41, 0, "fs", "fo"); b.C(2.2e-9, 40, 38, 0, "fs", "fo"); b.pot("Decay", 10e3, .6, "Linear", 48, 53, 3, "VB", "FB", "fo");
-    b.amp("TL072", 104, 45, "VB", "ws", "wo"); b.R(47e3, 104, 38, 0, "ws", "wo"); b.C(680e-12, 104, 35, 0, "ws", "wo"); b.pot("Mix", 50e3, .4, "Linear", 110, 34, 3, "DRY", "mw", "wo"); b.R(1e6, 114, 30, 1, "mw", "VB"); b.amp("TL072", 117, 25, "mw", "o", "o"); b.level(123, "o", 1, 100e3, "Level", 1); return b.done();
+    Pedal b("Digital reverb (room, plate, hall)", "A reverb DSP chip with its analog dry path, mixer and tone controls. Change the chip's program to Plate, Room or Hall. Sounds best after the preamp or the cabinet.");
+    b.labels.push_back("3V3"); b.V(3.3, 10, 24, 5, "3V3"); b.buffer("TL072", "a"); b.R(22e3, 17, 20, 0, "a", "x"); b.amp("TL072", 24, 21, "VB", "x", "s"); b.R(22e3, 24, 14, 0, "x", "s"); b.put(Kind::ReverbChip, "", "Plate program", 32, 21, 0, { "s", "w", "dc", "tn" });
+    b.pot("Decay", 50e3, .45, "Linear", 33, 34, 3, "0", "dc", "3V3"); b.pot("Tone", 50e3, .6, "Linear", 41, 34, 3, "0", "tn", "3V3"); b.pot("Mix", 50e3, .4, "Linear", 48, 30, 3, "VB", "mw", "w"); b.R(22e3, 52, 20, 0, "mw", "m"); b.R(22e3, 52, 9, 0, "s", "m"); b.amp("TL072", 59, 21, "VB", "m", "o"); b.R(22e3, 59, 14, 0, "m", "o"); b.level(65, "o", 1, 100e3, "Level", 1); return b.done();
+}
+Circuit springUnit() {
+    B b("Tube spring reverb unit", "A 12AT7 drives the spring tank through a small transformer, a 12AX7 recovers it, and a second 12AX7 mixes it with the dry signal, in the style of the outboard and blackface Fender reverbs. Place it between preamp and power amp.");
+    b.labels = { "B+" }; b.V(340, 500, 2, 3, "B+"); b.C(47e-6, 8, 3, 1, "B+", "0"); b.in(0, 20, "in"); b.R(1e6, 3, 22, 1, "in", "0"); b.C(1e-9, 5, 20, 0, "in", "d0"); b.pot("Dwell", 500e3, .55, "Audio", 11, 26, 3, "0", "gd", "d0");
+    b.tri("12AT7", 16, 24, "pd", "gd", "kd"); b.tri("12AT7", 24, 24, "pd", "gd", "kd"); b.R(1.5e3, 18, 29, 1, "kd", "0"); b.C(25e-6, 22, 29, 1, "kd", "0");
+    b.put(Kind::OutputTransformer, "Driver transformer", "", 30, 14, 0, { "B+", "", "pd", "tk", "0" }, { { "zp", 22e3 }, { "zs", 8 }, { "lp", 18 }, { "leak", .06 }, { "rp", 800 }, { "rsec", .5 }, { "core", 200e3 }, { "satp", 2.5 }, { "satf", 150 } });
+    b.put(Kind::SpringTank, "", "Long tank, 3 springs", 38, 18, 0, { "tk", "g2" }); b.R(220e3, 45, 20, 1, "g2", "0"); b.stage("12AX7", 48, "g2", "p2", "k2", "B+", 100e3, 1.5e3, 25e-6); b.C(3.3e-9, 52, 18, 0, "p2", "rv"); b.pot("Reverb", 100e3, .55, "Audio", 58, 24, 3, "0", "rw", "rv"); b.R(220e3, 62, 22, 0, "rw", "g3");
+    b.R(3.3e6, 40, 36, 0, "in", "g3"); b.R(220e3, 67, 24, 1, "g3", "0"); b.stage("12AX7", 70, "g3", "p3", "k3", "B+", 100e3, 1.5e3, 25e-6); b.C(47e-9, 74, 18, 0, "p3", "o1"); b.R(120e3, 79, 18, 0, "o1", "out"); b.R(100e3, 84, 20, 1, "out", "0"); b.out(88, 18, "out", 20); return b.done();
 }
 Circuit octaveUp() {
     Pedal b("Octave-up fuzz (Octavia-style)", "The note and its mirror image pass through two germanium diodes, folding the wave so its pitch doubles. Clearest above the 12th fret with the neck pickup.");
@@ -285,19 +291,54 @@ Circuit bufferPedal() {
     Pedal b("Line buffer", "One op-amp follower: 1 megohm in, about 100 ohms out. Put it first in the chain to stop long cables and low-impedance pedals from dulling the guitar.");
     b.buffer("TL072", "o"); b.C(10e-6, 16, 19, 0, "o", "o1"); b.R(100, 21, 19, 0, "o1", "out"); b.R(100e3, 27, 21, 1, "out", "0"); b.out(30, 19, "out", 1); return b.done();
 }
+// ---------------------------------------------------------------- Hiwatt, Orange and Dumble families
+Circuit hiwatt() {
+    B b("British hi-fi preamp (Hiwatt-style)", "Clean, stiff and loud in the style of the Hiwatt DR103: moderate-gain stages, fully bypassed cathodes, and a low-loss tone stack after a cathode follower. Component values are representative.");
+    b.V(310, 1000, 4, 8, "B1"); b.C(50e-6, 8, 8, 1, "B1", "0"); b.in(0, 20, "in"); b.R(1e6, 2, 20, 1, "in", "0"); b.R(47e3, 4, 20, 0, "in", "g1");
+    b.stage("12AX7", 10, "g1", "p1", "k1", "B1", 220e3, 2.2e3, 47e-6); b.C(22e-9, 14, 18, 0, "p1", "v1"); b.pot("Volume", 500e3, .55, "Audio", 20, 24, 3, "0", "v2", "v1"); b.C(100e-12, 20, 16, 0, "v1", "v2");
+    b.stage("12AX7", 26, "v2", "p2", "k2", "B1", 100e3, 1.5e3, 47e-6); b.tri("12AX7", 34, 16, "B1", "p2", "cf"); b.R(100e3, 36, 24, 1, "cf", "0");
+    b.stack(40, "cf", "to", 220e-12, 100e3, 100e-9, 22e-9, 220e3, 500e3, 100e3, true, .6, .5, .5); b.pot("Master", 500e3, .5, "Audio", 60, 24, 3, "0", "out", "to"); b.out(66, 22, "out", 20); return b.done();
+}
+Circuit hiwattPower() { return pushPull("British hi-fi 100 W power amp (Hiwatt-style)", "Four EL34 tubes, a low-impedance 12AT7 phase inverter, a stiff supply and generous feedback: stays clean until very loud. In the style of the Hiwatt DR103.", "12AT7", "EL34", 2, 470, 43, 22e3, 470, 82e3, 91e3, 100e-9, 1700, 16, 100, 47e3, 5e3, 0, false, 10e3); }
+Circuit orange() {
+    B b("British F.A.C. preamp (Orange-style)", "Two stages with a passive bass and treble network between them and the switched coupling capacitors Orange calls F.A.C.: open both switches for a thin, cutting sound, close them for weight. In the style of the Orange Graphic 120. Component values are representative.");
+    b.V(300, 1000, 4, 8, "B1"); b.C(32e-6, 8, 8, 1, "B1", "0"); b.in(0, 20, "in"); b.R(1e6, 2, 20, 1, "in", "0"); b.R(68e3, 4, 20, 0, "in", "g1"); b.stage("12AX7", 10, "g1", "p1", "k1", "B1", 100e3, 1.5e3, 25e-6); b.C(47e-9, 14, 18, 0, "p1", "t0");
+    b.R(68e3, 20, 18, 0, "t0", "ba"); b.pot("Bass", 500e3, .5, "Audio", 27, 24, 3, "bb", "bw", "ba"); b.C(1.5e-9, 32, 18, 1, "ba", "bw"); b.C(15e-9, 32, 24, 1, "bw", "bb"); b.R(6.8e3, 27, 28, 1, "bb", "0"); b.R(68e3, 36, 22, 0, "bw", "t1"); b.C(270e-12, 36, 12, 0, "t0", "ta"); b.pot("Treble", 500e3, .55, "Audio", 44, 20, 3, "tb", "t1", "ta"); b.C(2.2e-9, 44, 24, 1, "tb", "0");
+    b.C(680e-12, 49, 18, 0, "t1", "fa"); b.C(4.7e-9, 49, 25, 0, "t1", "f1"); b.put(Kind::Switch, "F.A.C. mid", "", 54, 25, 0, { "f1", "fa" }, { { "pos", 1 } }); b.C(47e-9, 49, 32, 0, "t1", "f2"); b.put(Kind::Switch, "F.A.C. low", "", 54, 32, 0, { "f2", "fa" }, { { "pos", 1 } });
+    b.pot("Gain", 500e3, .65, "Audio", 62, 24, 3, "0", "v2", "fa"); b.stage("12AX7", 67, "v2", "p2", "k2", "B1", 220e3, 2.2e3, 25e-6); b.C(47e-9, 71, 18, 0, "p2", "ms"); b.pot("Master", 500e3, .5, "Audio", 78, 24, 3, "0", "out", "ms"); b.out(84, 22, "out", 20); return b.done();
+}
+Circuit orangePower() {
+    B b("British 120 W power amp (Orange-style)", "Four EL34 tubes behind a split-load (cathodyne) phase inverter, which clips differently from the usual long-tailed pair. H.F. Drive lifts the top by cutting feedback. In the style of the Orange Graphic 120.");
+    b.V(480, 50, 4, 2, "HT"); b.C(50e-6, 10, 2, 1, "HT", "0"); b.put(Kind::Inductor, "Choke", "", 14, 2, 0, { "HT", "SC" }, { { "value", 5 }, { "dcr", 100 } }); b.C(50e-6, 20, 2, 1, "SC", "0"); b.R(22e3, 23, 2, 0, "SC", "B1"); b.C(32e-6, 29, 2, 1, "B1", "0");
+    b.in(-4, 18, "in", 1000); b.pot("Volume", 1e6, .65, "Audio", 0, 24, 3, "0", "vi", "in"); b.C(47e-9, 4, 20, 0, "vi", "gi"); b.C(330e-12, 17, 19, 1, "pd", "kd"); b.R(1e6, 9, 22, 1, "gi", "0"); b.tri("12AX7", 12, 20, "pd", "gi", "kd"); b.R(220e3, 14, 11, 1, "B1", "pd"); b.R(1.5e3, 14, 25, 1, "kd", "0"); b.pot("H.F. Drive", 25e3, .4, "Audio", 8, 40, 3, "", "hw", "kd"); b.C(47e-9, 12, 38, 1, "hw", "0");
+    b.C(47e-9, 17, 16, 0, "pd", "gs"); b.R(1e6, 22, 24, 1, "gs", "kj"); b.tri("12AX7", 25, 20, "ps", "gs", "ks"); b.R(68e3, 27, 11, 1, "B1", "ps"); b.R(1.5e3, 27, 24, 1, "ks", "kj"); b.R(68e3, 27, 30, 1, "kj", "0"); b.C(100e-9, 30, 14, 0, "ps", "c1"); b.C(100e-9, 30, 30, 0, "ks", "c2");
+    b.R(150e3, 37, 16, 1, "c1", "BI"); b.R(150e3, 37, 24, 1, "c2", "BI"); b.V(-42, 5e3, 33, 21, "BI"); b.C(10e-6, 40, 21, 1, "BI", "0"); b.R(2.7e3, 40, 14, 0, "c1", "g1"); b.R(2.7e3, 40, 30, 0, "c2", "g2");
+    b.put(Kind::Pentode, "", "EL34", 46, 14, 0, { "o1", "s1", "g1", "0" }, { { "count", 2 } }); b.put(Kind::Pentode, "", "EL34", 46, 30, 0, { "o2", "s2", "g2", "0" }, { { "count", 2 } }); b.R(500, 54, 14, 3, "s1", "SC"); b.R(500, 54, 30, 3, "s2", "SC");
+    b.put(Kind::OutputTransformer, "", "", 60, 18, 0, { "o2", "HT", "o1", "sp", "0" }, { { "zp", 1900 }, { "zs", 16 }, { "satp", 120 }, { "satf", 45 } }); b.put(Kind::Speaker, "Speaker", "", 70, 18, 0, { "sp", "0" }, { { "z", 16 } }); b.R(68e3, 40, 44, 2, "sp", "kd"); b.out(74, 14, "sp", 70); return b.done();
+}
+Circuit dumble() {
+    B b("American boutique lead preamp (Dumble-style)", "A Fender-like clean channel, tone stack first, that feeds two further stages when Overdrive is switched on, so the drive takes its voice from the clean controls. In the style of the Dumble Overdrive Special. Originals varied from amp to amp; component values are representative.");
+    b.V(310, 1000, 4, 8, "B1"); b.C(47e-6, 8, 8, 1, "B1", "0"); b.in(0, 20, "in"); b.R(1e6, 2, 20, 1, "in", "0"); b.R(47e3, 4, 20, 0, "in", "g1"); b.stage("12AX7", 10, "g1", "p1", "k1", "B1", 220e3, 2.2e3, 5e-6);
+    b.stack(20, "p1", "to", 330e-12, 150e3, 100e-9, 47e-9, 250e3, 250e3, 100e3, true, .6, .45, .5); b.pot("Volume", 1e6, .6, "Audio", 40, 24, 3, "0", "g2", "to"); b.C(100e-12, 40, 16, 0, "to", "g2"); b.stage("12AX7", 48, "g2", "p2", "k2", "B1", 150e3, 1.8e3, 5e-6); b.C(47e-9, 52, 18, 0, "p2", "cl");
+    b.R(220e3, 58, 24, 0, "cl", "oi"); b.pot("Overdrive", 100e3, .6, "Audio", 66, 30, 3, "0", "g3", "oi"); b.stage("12AX7", 72, "g3", "p3", "k3", "B1", 220e3, 2.2e3, 2.2e-6); b.C(22e-9, 76, 18, 0, "p3", "x1"); b.R(220e3, 81, 18, 0, "x1", "g4"); b.R(100e3, 86, 22, 1, "g4", "0"); b.stage("12AX7", 89, "g4", "p4", "k4", "B1", 150e3, 1.8e3, 2.2e-6); b.C(47e-9, 93, 18, 0, "p4", "x2"); b.R(100e3, 98, 18, 0, "x2", "x3"); b.pot("Ratio", 100e3, .5, "Audio", 104, 24, 3, "0", "od", "x3");
+    b.R(47e3, 76, 40, 0, "cl", "ca"); b.put(Kind::SwitchDT, "Overdrive on", "", 112, 26, 2, { "sw", "ca", "od" }, { { "pos", 1 } }); b.pot("Master", 1e6, .5, "Audio", 118, 32, 3, "0", "out", "sw"); b.out(124, 30, "out", 20); return b.done();
+}
+Circuit dumblePower() { return pushPull("American boutique 100 W power amp (Dumble-style)", "Four 6L6 tubes, 12AX7 phase inverter and firm feedback with presence: touch-sensitive and tight. In the style of the Dumble Overdrive Special.", "12AX7", "6L6", 2, 470, 45, 10e3, 470, 91e3, 100e3, 47e-9, 2000, 8, 100, 27e3, 5e3, 0, false, 10e3); }
 } // namespace
 
 const std::vector<LibraryEntry>& library() {
     static const std::vector<LibraryEntry> l {
         { "Start", "New circuit", blank },
         { "Preamps", "British 2203-style preamp", marshall }, { "Preamps", "American blackface-style clean preamp", blackface }, { "Preamps", "American high-gain lead preamp", slo }, { "Preamps", "British top-boost-style preamp", topboost },
+        { "Preamps", "British hi-fi preamp (Hiwatt-style)", hiwatt }, { "Preamps", "British F.A.C. preamp (Orange-style)", orange }, { "Preamps", "American boutique lead preamp (Dumble-style)", dumble },
+        { "Power amps", "British hi-fi 100 W power amp (Hiwatt-style)", hiwattPower }, { "Power amps", "British 120 W power amp (Orange-style)", orangePower }, { "Power amps", "American boutique 100 W power amp (Dumble-style)", dumblePower },
         { "Power amps", "British 50 W power amp (2x EL34)", plexi50 }, { "Power amps", "American 100 W power amp (4x 6L6)", rect100 }, { "Power amps", "American 22 W power amp (2x 6V6)", deluxe22 }, { "Power amps", "British class A-style power amp (4x EL84)", ac30 },
         { "Complete amps", "Single-ended 5 W amp (6V6)", [] { return champ(false); } }, { "Complete amps", "Single-ended 5 W amp with 5Y3 mains supply", [] { return champ(true); } },
         { "Pedals: drive and fuzz", "Green overdrive (808-style)", screamer }, { "Pedals: drive and fuzz", "Transparent overdrive (Klon-style)", klon }, { "Pedals: drive and fuzz", "Low-gain blues drive (Bluesbreaker-style)", bluesbreaker }, { "Pedals: drive and fuzz", "Orange distortion (DS-1-style)", ds1 }, { "Pedals: drive and fuzz", "Black distortion (RAT-style)", rat }, { "Pedals: drive and fuzz", "Yellow distortion (MXR-style)", distPlus }, { "Pedals: drive and fuzz", "Two-transistor fuzz (Fuzz Face-style)", fuzz }, { "Pedals: drive and fuzz", "Four-transistor sustain fuzz (Big Muff-style)", muff },
         { "Pedals: boost and utility", "Germanium treble booster (Rangemaster-style)", ranger }, { "Pedals: boost and utility", "MOSFET clean boost", mosBoost }, { "Pedals: boost and utility", "Line buffer", bufferPedal }, { "Pedals: boost and utility", "Studio compressor (Dyna Comp-style)", dyna }, { "Pedals: boost and utility", "Optical noise gate", gate },
         { "Pedals: filter", "Five-band graphic EQ", eq5 }, { "Pedals: filter", "Inductor wah (Cry Baby-style)", wah },
         { "Pedals: modulation", "Four-stage phaser (Phase 90-style)", phaser }, { "Pedals: modulation", "Analog flanger", flanger }, { "Pedals: modulation", "Analog chorus (CE-2-style)", chorus }, { "Pedals: modulation", "Optical tremolo", tremolo },
-        { "Pedals: delay and reverb", "Analog delay (bucket-brigade)", bbdDelay }, { "Pedals: delay and reverb", "Digital echo (PT2399)", echo }, { "Pedals: delay and reverb", "Chip reverb (three PT2399s)", reverb },
+        { "Pedals: delay and reverb", "Analog delay (bucket-brigade)", bbdDelay }, { "Pedals: delay and reverb", "Digital echo (PT2399)", echo }, { "Pedals: delay and reverb", "Digital reverb (room, plate, hall)", reverb }, { "Pedals: delay and reverb", "Tube spring reverb unit", springUnit },
         { "Pedals: octave", "Octave-up fuzz (Octavia-style)", octaveUp }, { "Pedals: octave", "Sub-octave fuzz (Blue Box-style)", subOctave } };
     return l;
 }

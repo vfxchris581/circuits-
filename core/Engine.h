@@ -6,6 +6,7 @@
 // ports to be solved at each sample:   v = p + K i(v)   by Newton's method.
 // Nothing is approximated by the reduction; see tests for the comparison against ngspice.
 #pragma once
+#include "Reverb.h"
 #include "Kernel.h"
 #include <complex>
 #include <memory>
@@ -23,7 +24,7 @@ struct Netlist {
     struct Port { int sp, sn, ip, in; };
     struct Device { Dev type; int uid; const void* model; double p0 = 0, p1 = 0, p2 = 0; std::vector<Port> ports; int react = -1; };
     // Clocked chips: an output buffer (rout to ground) whose voltage comes from the chip's own memory.
-    struct Chip { enum Type { Bbd, Echo, Divide } type; int uid, in, ctl, out; double rout; const void* model; double p0 = 0, p1 = 0, p2 = 0; };
+    struct Chip { enum Type { Bbd, Echo, Divide, Reverb, Spring } type; int uid, in, ctl, out; double rout; const void* model; double p0 = 0, p1 = 0, p2 = 0; int ctl2 = 0; };
     std::vector<Chip> chips;
     int nodes = 1;
     std::vector<Res> res; std::vector<Vccs> vccs; std::vector<React> react; std::vector<Winding> wind;
@@ -76,7 +77,7 @@ private:
     struct alignas(32) BatchBytes { char b[kBatchBytes]; }; std::vector<BatchBytes> batches; int tubes = 0; void makeBatches();
     KernelView kview(bool dc) const;
     Vec s, sNext, z, v, vPrev, vPrev2, cur, dcX; std::vector<double> coreFlux, coreV, coreFluxDc, phase, dphase; std::vector<int> acIdx;
-    struct ChipState { std::vector<float> ring; int at = 0, count = 0; double phase = 0, held = 0, out = 0, vin = 0, bias = 0, ctl = 0; bool high = false, q = false; };
+    struct ChipState { std::vector<float> ring; int at = 0, count = 0; double phase = 0, held = 0, out = 0, vin = 0, bias = 0, ctl = 0; bool high = false, q = false; ReverbNet reverb; SpringNet spring; };
     std::vector<ChipState> chip; std::vector<int> chipIdx; std::vector<double> chipCtlDc;
     double chipClock(const Netlist::Chip&, double ctl) const; void tickChips(); void startChips(); double nodeVolts(int node) const;
     int constIdx = 0; double lastOut = 0;

@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.22)
 # 10.15 is the oldest macOS with the C++ library support this code needs; every 2015 Mac runs 10.15 to 12.
 set(CMAKE_OSX_DEPLOYMENT_TARGET "10.15" CACHE STRING "Oldest supported macOS")
-project(GuitarCircuitLab VERSION 0.2.0 LANGUAGES C CXX)
+project(GuitarCircuitLab VERSION 0.3.0 LANGUAGES C CXX)
 if(APPLE)
     enable_language(OBJC OBJCXX)
 endif()

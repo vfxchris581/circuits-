@@ -11,7 +11,7 @@ enum class Kind {
     Resistor, Pot, Capacitor, Inductor, Switch, SwitchDT,
     Diode, Triode, Pentode, Bjt, Jfet, Mosfet, OpAmp,
     OutputTransformer, PowerTransformer, Speaker,
-    Label, Ota, Opto, Bbd, EchoChip, Divider, Count
+    Label, Ota, Opto, Bbd, EchoChip, Divider, ReverbChip, SpringTank, Count
 };
 
 struct ParamDef { std::string id, label, unit; double min, max, def; };

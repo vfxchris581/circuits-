@@ -21,10 +21,31 @@ void setMem(ValueTree& t, const char* id, const juce::MemoryBlock& m) { if (m.ge
 juce::MemoryBlock getMem(const ValueTree& t, const char* id) { auto v = t[id]; if (auto* b = v.getBinaryData()) return *b; juce::MemoryBlock m; if (v.isString()) m.fromBase64Encoding(v.toString()); return m; }
 } // namespace
 
+// ---------------------------------------------------------------- playing order
+std::vector<int> Rig::chain() const {
+    const int n = (int) blocks.size(), a = std::clamp(namAt, 0, n), c = std::clamp(cabAt, 0, n); std::vector<int> o;
+    for (int i = 0; i <= n; ++i) { if (a == i && ! (c == i && cabFirst)) o.push_back(kNamItem); if (c == i) o.push_back(kCabItem); if (a == i && c == i && cabFirst) o.push_back(kNamItem); if (i < n) o.push_back(i); }
+    return o;
+}
+void Rig::place(const std::vector<int>& o) {
+    const int n = (int) blocks.size(); int k = 0; bool cab = false; cabFirst = false;
+    for (int e : o) { if (e == kNamItem) { namAt = k == n ? 99 : k; cabFirst = cab; } else if (e == kCabItem) { cabAt = k == n ? 99 : k; cab = true; } else ++k; }
+}
+void Rig::setChain(const std::vector<int>& o) {
+    std::vector<Block> b; for (int e : o) if (e < (int) blocks.size()) b.push_back(blocks[(size_t) e]);
+    if (b.size() != blocks.size() || std::count(o.begin(), o.end(), kNamItem) != 1 || std::count(o.begin(), o.end(), kCabItem) != 1) return;
+    blocks = std::move(b); place(o);
+}
+int Rig::insert(Block b, int pos) {
+    auto o = chain(); const int id = (int) blocks.size(); blocks.push_back(std::move(b)); pos = std::clamp(pos, 0, (int) o.size()); o.insert(o.begin() + pos, id); setChain(o);
+    return (int) std::count_if(o.begin(), o.begin() + pos, [](int e) { return e < 100; });
+}
+void Rig::remove(int i) { if (i < 0 || i >= (int) blocks.size()) return; auto o = chain(); std::erase(o, i); blocks.erase(blocks.begin() + i); place(o); }
+
 // ---------------------------------------------------------------- saved form
 ValueTree Rig::toTree() const {
-    ValueTree t("Rig"); t.setProperty("version", 1, nullptr);
-    for (auto& b : blocks) { ValueTree c("Block"); c.setProperty("on", b.on, nullptr); c.setProperty("circuit", String::fromUTF8(b.circuit.save().c_str()), nullptr); t.appendChild(c, nullptr); }
+    ValueTree t("Rig"); t.setProperty("version", 2, nullptr); t.setProperty("namAt", namAt, nullptr); t.setProperty("cabAt", cabAt, nullptr); t.setProperty("cabFirst", cabFirst, nullptr);
+    for (auto& b : blocks) { ValueTree c("Block"); c.setProperty("on", b.on, nullptr); c.setProperty("slot", b.slot, nullptr); c.setProperty("circuit", String::fromUTF8(b.circuit.save().c_str()), nullptr); t.appendChild(c, nullptr); }
     ValueTree k("Cabinet"); k.setProperty("on", cabOn, nullptr); k.setProperty("speaker", cab.speaker, nullptr); k.setProperty("box", cab.box, nullptr); k.setProperty("back", cab.back, nullptr); k.setProperty("room", cab.room, nullptr); k.setProperty("roomSize", cab.roomSize, nullptr); k.setProperty("align", cab.align, nullptr); k.setProperty("cone", coneDrive, nullptr);
     for (auto& m : cab.mic) { ValueTree q("Mic"); q.setProperty("on", m.on, nullptr); q.setProperty("model", m.model, nullptr); q.setProperty("driver", m.driver, nullptr); q.setProperty("off", m.offCentre, nullptr); q.setProperty("dist", m.distanceCm, nullptr); q.setProperty("height", m.heightCm, nullptr); q.setProperty("angle", m.angleDeg, nullptr); q.setProperty("level", m.level, nullptr); q.setProperty("pan", m.pan, nullptr); q.setProperty("invert", m.invert, nullptr); k.appendChild(q, nullptr); }
     t.appendChild(k, nullptr);
@@ -35,8 +56,9 @@ ValueTree Rig::toTree() const {
 bool Rig::fromTree(const ValueTree& t, Rig& out) {
     if (! t.hasType("Rig")) return false;
     Rig r; int slot = 0; auto num = [](const ValueTree& q, const char* id, double d) { const double v = (double) q.getProperty(id, d); return std::isfinite(v) ? v : d; };
+    r.namAt = juce::jlimit(0, 99, (int) num(t, "namAt", 99)); r.cabAt = juce::jlimit(0, 99, (int) num(t, "cabAt", 99)); r.cabFirst = t.getProperty("cabFirst", false);
     for (auto c : t) {
-        if (c.hasType("Block") && r.blocks.size() < (size_t) kMaxBlocks) { Block b; std::string e; b.on = c.getProperty("on", true); if (! gcl::Circuit::load(c["circuit"].toString().toStdString(), b.circuit, e)) return false; r.blocks.push_back(std::move(b)); }
+        if (c.hasType("Block") && r.blocks.size() < (size_t) kMaxBlocks) { Block b; std::string e; b.on = c.getProperty("on", true); b.slot = c.getProperty("slot", (int) r.blocks.size()); if (! gcl::Circuit::load(c["circuit"].toString().toStdString(), b.circuit, e)) return false; r.blocks.push_back(std::move(b)); }
         else if (c.hasType("Cabinet")) {
             r.cabOn = c.getProperty("on", true); r.cab.speaker = juce::jlimit(0, (int) gcl::speakers().size() - 1, (int) num(c, "speaker", 0)); r.cab.box = juce::jlimit(0, (int) gcl::boxes().size() - 1, (int) num(c, "box", 9)); r.cab.back = num(c, "back", -1); r.cab.room = num(c, "room", .1); r.cab.roomSize = num(c, "roomSize", .4); r.cab.align = c.getProperty("align", false); r.coneDrive = (float) num(c, "cone", .5);
             int i = 0; for (auto q : c) if (i < 3) { auto& m = r.cab.mic[i++]; m.on = q["on"]; m.model = juce::jlimit(0, (int) gcl::mics().size() - 1, (int) num(q, "model", 0)); m.driver = (int) num(q, "driver", 0); m.offCentre = num(q, "off", .3); m.distanceCm = num(q, "dist", 3); m.heightCm = num(q, "height", 0); m.angleDeg = num(q, "angle", 0); m.level = num(q, "level", 1); m.pan = num(q, "pan", 0); m.invert = q["invert"]; } }
@@ -58,10 +80,10 @@ Processor::Processor() : AudioProcessor(BusesProperties().withInput("Guitar", ju
     for (int i = 0; i < 2; ++i) { irL[i] = irR[i] = 0; irDelay[i] = 0; irLo[i] = 20; irHi[i] = 20000; }
     model.cab.mic[1].on = false; model.cab.mic[1].model = 3; model.cab.mic[1].distanceCm = 12; model.cab.mic[2].on = false; model.cab.mic[2].model = 5; model.cab.mic[2].distanceCm = 60;
     auto lib = [](const char* n) { for (auto& e : gcl::library()) if (e.name == n) return e.make(); return gcl::Circuit(); };
-    model.blocks.push_back({ lib("British 2203-style preamp"), true }); model.blocks.push_back({ lib("British 50 W power amp (2x EL34)"), true });
-    assignKnobs(model, true); commit(); startThread(juce::Thread::Priority::normal);
+    model.blocks.push_back({ lib("British 2203-style preamp"), true, -1 }); model.blocks.push_back({ lib("British 50 W power amp (2x EL34)"), true, -1 });
+    assignSlots(model); assignKnobs(model, true); commit(); startThread(juce::Thread::Priority::normal);
 }
-void Processor::reportLatency() { setLatencySamples((int) std::lround(over[(size_t) wantOs.load()].latency()) + (namOn ? namLatency.load() : 0)); }
+void Processor::reportLatency() { setLatencySamples((int) std::lround(segments.load() * over[0][(size_t) wantOs.load()].latency()) + (namOn ? namLatency.load() : 0)); }
 Processor::~Processor() { cancelPendingUpdate(); signalThreadShouldExit(); notify(); stopThread(10000); delete namPending.exchange(nullptr); delete namCur; auto* s = namRetired.exchange(nullptr); while (s) { auto* n = s->next; delete s; s = n; } }
 
 // ---------------------------------------------------------------- editing
@@ -75,19 +97,37 @@ void Processor::assignKnobs(Rig& r, bool push) {
         const bool fresh = p.get("knob") < 1; if (fresh) for (int k = 1; k <= kKnobs; ++k) if (! used[(size_t) k]) { used[(size_t) k] = true; p.params["knob"] = k; break; }
         if (auto* q = knobFor(p); q && (fresh || push)) q->setValueNotifyingHost((float) p.get("pos")); }
 }
+void Processor::assignSlots(Rig& r) {
+    std::array<bool, kMaxBlocks> used {}; for (auto& b : r.blocks) if (b.slot >= 0 && b.slot < kMaxBlocks && ! used[(size_t) b.slot]) used[(size_t) b.slot] = true; else b.slot = -1;
+    for (auto& b : r.blocks) if (b.slot < 0) for (int k = 0; k < kMaxBlocks; ++k) if (! used[(size_t) k]) { used[(size_t) k] = true; b.slot = k; params.getParameter("block" + String(k + 1))->setValueNotifyingHost(1); break; }
+}
+juce::RangedAudioParameter* Processor::onParam(int b) const { return params.getParameter("block" + String(slotOf(b) + 1)); }
+void Processor::moveItem(int from, int to) { auto o = model.chain(); if (from < 0 || from >= (int) o.size()) return; const int e = o[(size_t) from]; o.erase(o.begin() + from); o.insert(o.begin() + juce::jlimit(0, (int) o.size(), to), e); edit([&](Rig& r) { r.setChain(o); }); }
+// A pedal-type circuit runs on 40 V or less; an amp's output stage is recognised by its speaker.
+static bool isLow(const gcl::Circuit& c) { double v = 0; for (auto& p : c.parts) if (p.kind == gcl::Kind::Supply || p.kind == gcl::Kind::AcSource) v = std::max(v, std::abs(p.get("value"))); return v <= 40; }
+static bool hasSpeaker(const gcl::Circuit& c) { for (auto& p : c.parts) if (p.kind == gcl::Kind::Speaker) return true; return false; }
+int Processor::addCircuit(gcl::Circuit c, const std::string& category) {
+    if (model.blocks.size() >= (size_t) kMaxBlocks) return -1;
+    for (auto& p : c.parts) if (p.kind == gcl::Kind::Pot) p.params["knob"] = 0;
+    const auto o = model.chain(); int firstAmp = -1, firstPower = -1, lastCircuit = -1, cabPos = 0; for (int i = 0; i < (int) o.size(); ++i) { if (o[(size_t) i] == kCabItem) cabPos = i; if (o[(size_t) i] >= 100) continue; auto& q = model.blocks[(size_t) o[(size_t) i]].circuit; lastCircuit = i; if (! isLow(q) && firstAmp < 0) firstAmp = i; if (hasSpeaker(q) && firstPower < 0) firstPower = i; }
+    const bool time = category.find("delay") != std::string::npos || category.find("modulation") != std::string::npos; int at = lastCircuit + 1;
+    if (category.rfind("Pedals", 0) == 0) at = ! time ? (firstAmp >= 0 ? firstAmp : lastCircuit + 1) : firstPower > firstAmp ? firstPower : firstAmp >= 0 && firstPower >= 0 ? cabPos + 1 : lastCircuit + 1;   // drives in front, time effects between preamp and power amp or after the cabinet
+    else if (category == "Preamps" && firstPower >= 0) at = firstPower;
+    int id = -1; edit([&](Rig& r) { id = r.insert({ std::move(c), true, -1 }, at); }); return id;
+}
 void Processor::commit() { { const juce::ScopedLock l(lock); shared = model; ++sharedVersion; ++analysisWanted; } notify(); }
 String Processor::circuitsText() const { auto r = model; for (auto& b : r.blocks) for (auto& p : b.circuit.parts) if (p.kind == gcl::Kind::Pot) p.params["pos"] = knobValue(p); for (auto& s : r.ir) s.wav.reset(); r.namFile.reset(); return r.toTree().toXmlString(juce::XmlElement::TextFormat().singleLine()); }
-void Processor::restoreText(const String& t) { Rig r; if (! Rig::fromTree(ValueTree::fromXml(t), r)) return; for (int i = 0; i < 2; ++i) if (r.ir[i].name == model.ir[i].name) r.ir[i].wav = model.ir[i].wav; else { r.ir[i].name = model.ir[i].name; r.ir[i].wav = model.ir[i].wav; } r.namFile = model.namFile; r.namName = model.namName; model = std::move(r); assignKnobs(model, true); commit(); updateHostDisplay(ChangeDetails().withNonParameterStateChanged(true)); }
+void Processor::restoreText(const String& t) { Rig r; if (! Rig::fromTree(ValueTree::fromXml(t), r)) return; for (int i = 0; i < 2; ++i) if (r.ir[i].name == model.ir[i].name) r.ir[i].wav = model.ir[i].wav; else { r.ir[i].name = model.ir[i].name; r.ir[i].wav = model.ir[i].wav; } r.namFile = model.namFile; r.namName = model.namName; model = std::move(r); assignSlots(model); assignKnobs(model, true); commit(); updateHostDisplay(ChangeDetails().withNonParameterStateChanged(true)); }
 void Processor::edit(const std::function<void(Rig&)>& f, bool undoable, const String& key) {
     const auto now = juce::Time::getMillisecondCounter();
     if (undoable && (key.isEmpty() || key != lastMerge || now - lastEditMs > 1200)) { undoStack.push_back(circuitsText()); if (undoStack.size() > 200) undoStack.erase(undoStack.begin()); redoStack.clear(); }
-    lastMerge = key; lastEditMs = now; f(model); if (model.blocks.size() > (size_t) kMaxBlocks) model.blocks.resize(kMaxBlocks); assignKnobs(model, false); commit(); updateHostDisplay(ChangeDetails().withNonParameterStateChanged(true));
+    lastMerge = key; lastEditMs = now; f(model); if (model.blocks.size() > (size_t) kMaxBlocks) model.blocks.resize(kMaxBlocks); assignSlots(model); assignKnobs(model, false); commit(); updateHostDisplay(ChangeDetails().withNonParameterStateChanged(true));
 }
 bool Processor::undo() { if (undoStack.empty()) return false; redoStack.push_back(circuitsText()); auto t = undoStack.back(); undoStack.pop_back(); lastMerge.clear(); restoreText(t); return true; }
 bool Processor::redo() { if (redoStack.empty()) return false; undoStack.push_back(circuitsText()); auto t = redoStack.back(); redoStack.pop_back(); lastMerge.clear(); restoreText(t); return true; }
 void Processor::loadCircuit(int b, gcl::Circuit c) {
     for (auto& p : c.parts) if (p.kind == gcl::Kind::Pot) p.params["knob"] = 0;
-    edit([&](Rig& r) { if (b >= (int) r.blocks.size()) { if (r.blocks.size() < (size_t) kMaxBlocks) r.blocks.push_back({ std::move(c), true }); } else r.blocks[(size_t) b].circuit = std::move(c); });
+    edit([&](Rig& r) { if (b >= (int) r.blocks.size()) { if (r.blocks.size() < (size_t) kMaxBlocks) r.blocks.push_back({ std::move(c), true, -1 }); } else r.blocks[(size_t) b].circuit = std::move(c); });
 }
 void Processor::setKnob(int b, int uid, double pos) {
     if (b < 0 || b >= (int) model.blocks.size()) return;
@@ -132,21 +172,26 @@ void Processor::rebuild() {
     const juce::ScopedLock bl(buildLock); const double host = hostRate; if (host <= 0) return;
     Rig r; bool fresh; { const juce::ScopedLock l(lock); fresh = seenVersion != sharedVersion; if (fresh) seenVersion = sharedVersion; r.blocks = shared.blocks; if (fresh) { r = shared; } }
     const int os = juce::jlimit(0, 3, (int) pOs->load()); const double rate = host * (1 << os);
+    std::array<Block*, kMaxBlocks> home {}; for (auto& b : r.blocks) if (b.slot >= 0 && b.slot < kMaxBlocks) home[(size_t) b.slot] = &b;
+    auto listed = [](juce::uint64 o, int e) { for (int k = 0; k < 16; ++k) if (((o >> (4 * k)) & 15) == (juce::uint64) e) return true; return false; };
     for (int i = 0; i < kMaxBlocks; ++i) {
         auto& b = built[(size_t) i]; live[(size_t) i].collect();
-        if (i >= (int) r.blocks.size()) { active[(size_t) i] = false; b = {}; continue; }
-        auto& c = r.blocks[(size_t) i].circuit; std::vector<double> k; for (auto& p : c.parts) if (p.kind == gcl::Kind::Pot) { p.params["pos"] = knobValue(p); k.push_back(p.params["pos"]); }
+        if (! home[(size_t) i]) { if (! listed(orderUsed, i)) active[(size_t) i] = false; b = {}; continue; }      // a removed circuit plays on until the audio thread has let go of it
+        auto& c = home[(size_t) i]->circuit; std::vector<double> k; for (auto& p : c.parts) if (p.kind == gcl::Kind::Pot) { p.params["pos"] = knobValue(p); k.push_back(p.params["pos"]); }
         if (! fresh && b.rate == rate && b.knobs == k) continue;
         auto bare = c; for (auto& p : bare.parts) { p.params["pos"] = p.kind == gcl::Kind::Pot ? 0 : p.get("pos"); p.x = p.y = p.rot = 0; p.name.clear(); } const auto text = bare.save();
         const bool same = b.text == text && b.rate == rate; if (same && b.knobs == k) continue;
         building = true; std::string err; auto e = gcl::Engine::build(c, rate, err);
         BlockStatus s; s.error = String::fromUTF8(err.c_str()); s.nets = gcl::findNets(c);
-        if (e) { for (auto& w : e->netlist().warnings) s.warnings.add(String::fromUTF8(w.c_str())); s.bias = e->readings(c); s.ports = e->numPorts(); refVolts[(size_t) i] = (float) e->fullScale(); live[(size_t) i].submit(std::move(e), same); active[(size_t) i] = true; ++buildCount; }
+        if (e) { for (auto& w : e->netlist().warnings) s.warnings.add(String::fromUTF8(w.c_str())); s.bias = e->readings(c); s.ports = e->numPorts(); refVolts[(size_t) i] = (float) e->fullScale(); lowVolt[(size_t) i] = isLow(c); speakerLevel[(size_t) i] = hasSpeaker(c); live[(size_t) i].submit(std::move(e), same); active[(size_t) i] = true; ++buildCount; }
         // On an error the last working circuit keeps playing and the editor explains what is wrong.
         { const juce::ScopedLock l(lock); stat[(size_t) i] = std::move(s); ++analysisWanted; } b = { text, k, rate }; building = false;
     }
-    if (wantOs.exchange(os) != os) triggerAsyncUpdate();
-    if (fresh) refreshImpulses(r, host);
+    bool relay = wantOs.exchange(os) != os;
+    if (fresh) { refreshImpulses(r, host); juce::uint64 o = ~0ull; int k = 0, runs = 0; bool in = false;      // published last: every circuit in it is ready
+        for (int e : r.chain()) { if (e == kNamItem && r.namFile.isEmpty()) continue; const bool circ = e < 100; if (circ && ! in) ++runs; in = circ; const juce::uint64 v = circ ? (juce::uint64) r.blocks[(size_t) e].slot : e == kNamItem ? 10u : 11u; o = (o & ~(15ull << (4 * k))) | (v << (4 * k)); ++k; }
+        order = o; relay |= segments.exchange(runs) != runs; }
+    if (relay) triggerAsyncUpdate();
 }
 void Processor::refreshImpulses(const Rig& r, double rate) {
     auto db = [](float x) { return juce::Decibels::decibelsToGain(x); };
@@ -170,7 +215,7 @@ void Processor::refreshImpulses(const Rig& r, double rate) {
     namLatency = namBuiltValid ? namLatencyBuilt : 0;
     namOn = r.namOn && namBuiltValid && ! r.namFile.isEmpty();
 }
-Processor::BlockStatus Processor::status(int b) const { const juce::ScopedLock l(lock); return stat[(size_t) juce::jlimit(0, kMaxBlocks - 1, b)]; }
+Processor::BlockStatus Processor::status(int b) const { const juce::ScopedLock l(lock); return stat[(size_t) slotOf(b)]; }
 std::shared_ptr<const Processor::Analysis> Processor::analysis() const { const juce::ScopedLock l(lock); return latest; }
 void Processor::requestAnalysis(int b, double hz, double v) { { const juce::ScopedLock l(lock); wantBlock = b; wantHz = hz; wantVolts = v; } ++analysisWanted; notify(); }
 void Processor::analyse() {
@@ -188,13 +233,13 @@ long Processor::unsolved() const { long n = 0; for (auto& l : live) n += l.failu
 bool Processor::isBusesLayoutSupported(const BusesLayout& l) const { auto i = l.getMainInputChannelSet(), o = l.getMainOutputChannelSet(); return (i == juce::AudioChannelSet::mono() || i == juce::AudioChannelSet::stereo()) && (o == juce::AudioChannelSet::stereo() || o == juce::AudioChannelSet::mono()); }
 void Processor::prepareToPlay(double sr, int) {
     const juce::ScopedLock bl(buildLock); hostRate = sr; const int mb = 512;
-    for (int i = 0; i < 4; ++i) over[(size_t) i].prepare(i, mb);
+    for (auto& run : over) for (int i = 0; i < 4; ++i) run[(size_t) i].prepare(i, mb);
     mono.assign(mb, 0); dry.setSize(2, mb); wet.setSize(2, mb); sum.setSize(2, mb); juce::dsp::ProcessSpec s { sr, (juce::uint32) mb, 2 }, m1 { sr, (juce::uint32) mb, 1 };
     for (int i = 0; i < 2; ++i) { tone->delay[i].prepare(s); tone->delay[i].setMaximumDelayInSamples((int) (sr * .02) + 4); tone->loNow[i] = 0; for (int c = 0; c < 2; ++c) { tone->lo[i][c].coefficients = juce::dsp::IIR::Coefficients<float>::makeHighPass(sr, 20.f); tone->hi[i][c].coefficients = juce::dsp::IIR::Coefficients<float>::makeLowPass(sr, (float) std::min(20000., sr * .45)); tone->lo[i][c].prepare(m1); tone->hi[i][c].prepare(m1); } }
     speakerNow = -1; cabKey.clear(); irKey[0].clear(); irKey[1].clear(); namBuiltValid = false; seenVersion = -1; osNow = -1;
     rebuild();                                               // so the first block already plays the right circuit
     cabConv.prepare(s); for (auto& c : irConv) c.prepare(s); // after loading: JUCE then installs the responses here instead of later on its own thread
-    reportLatency();
+    orderUsed = order.load(); chainGain = 1; preGain.fill(1); endGain.fill(0); reportLatency();
 }
 void Processor::processBlock(juce::AudioBuffer<float>& b, juce::MidiBuffer&) {
     juce::ScopedNoDenormals nd; const auto t0 = juce::Time::getHighResolutionTicks(); const int n = b.getNumSamples(); if (n == 0) return;
@@ -204,30 +249,54 @@ void Processor::processBlock(juce::AudioBuffer<float>& b, juce::MidiBuffer&) {
     for (int i = 0; i < n; i += 512) processChunk(b, i, std::min(512, n - i));
     const double el = juce::Time::highResolutionTicksToSeconds(juce::Time::getHighResolutionTicks() - t0) * getSampleRate() / n; cpu = cpu + .05f * ((float) el - cpu);
 }
+// Speaker, microphones and impulse responses: mono in, stereo out in `sum`.
+void Processor::cabinetStage(int n, double sr) {
+    if (speakerNow != speakerIdx) { speakerNow = speakerIdx; driver.prepare(sr, gcl::speakers()[(size_t) speakerNow], 1); }
+    driver.drive = .2 + 2 * cone; const bool anyCab = cabOn || irOn[0] || irOn[1]; std::array<float, 512> through;
+    for (int i = 0; i < n; ++i) { cabMix += juce::jlimit(-.001f, .001f, (anyCab ? 1.f : 0.f) - cabMix); const double y = driver.tick(mono[(size_t) i]); const float s = (float) (mono[(size_t) i] + (y - mono[(size_t) i]) * cabMix); through[(size_t) i] = s * (1 - cabMix); dry.setSample(0, i, s); dry.setSample(1, i, s); }
+    sum.clear(0, n); auto conv = [&](juce::dsp::Convolution& c) { for (int k = 0; k < 2; ++k) wet.copyFrom(k, 0, dry, k, 0, n); juce::dsp::AudioBlock<float> bl(wet); auto sub = bl.getSubBlock(0, (size_t) n); c.process(juce::dsp::ProcessContextReplacing<float>(sub)); };
+    const float cabTo = cabOn ? 1.f : 0.f; { auto& g = mixOnCab; if (cabTo > 0 || g > 0) { conv(cabConv); for (int i = 0; i < n; ++i) { g += juce::jlimit(-.001f, .001f, cabTo - g); for (int k = 0; k < 2; ++k) sum.addSample(k, i, wet.getSample(k, i) * g); } } }
+    for (int s = 0; s < 2; ++s) { const float to = irOn[s] ? 1.f : 0.f; if (to == 0 && irMix[s] == 0) continue; conv(irConv[s]); auto& t = *tone;
+        if (t.loNow[s] != irLo[s] || t.hiNow[s] != irHi[s]) { t.loNow[s] = irLo[s]; t.hiNow[s] = irHi[s]; const auto lo = juce::dsp::IIR::ArrayCoefficients<float>::makeHighPass(sr, std::max(10.f, t.loNow[s])); const auto hi = juce::dsp::IIR::ArrayCoefficients<float>::makeLowPass(sr, (float) std::min((double) t.hiNow[s], sr * .45)); for (int c = 0; c < 2; ++c) { *t.lo[s][c].coefficients = lo; *t.hi[s][c].coefficients = hi; } }
+        for (int i = 0; i < n; ++i) { irMix[s] += juce::jlimit(-.001f, .001f, to - irMix[s]); t.dNow[s] += .001f * (irDelay[s] * (float) sr * .001f - t.dNow[s]); t.gL[s] += .002f * (irL[s] - t.gL[s]); t.gR[s] += .002f * (irR[s] - t.gR[s]); for (int c = 0; c < 2; ++c) { t.delay[s].pushSample(c, t.hi[s][c].processSample(t.lo[s][c].processSample(wet.getSample(c, i)))); const float v = t.delay[s].popSample(c, t.dNow[s]); sum.addSample(c, i, v * irMix[s] * (c ? t.gR[s] : t.gL[s])); } } }
+    for (int c = 0; c < 2; ++c) for (int i = 0; i < n; ++i) sum.addSample(c, i, through[(size_t) i]);
+}
 void Processor::processChunk(juce::AudioBuffer<float>& b, int at, int n) {
     // A new oversampling rate is adopted only once every circuit has been rebuilt for it.
     if (const int w = wantOs; w != osNow) osNow = w;
     auto* in = b.getReadPointer(0, at); double pk = 0; int sp = scopePos.load(std::memory_order_relaxed);
     const double ti = juce::Decibels::decibelsToGain(pIn->load()), th = pGate->load(), sr = getSampleRate(), rel = std::exp(-1 / (sr * .12)), att = 1 - std::exp(-1 / (sr * .002)), dec = 1 - std::exp(-1 / (sr * .05)), thr = juce::Decibels::decibelsToGain(th, -100.);
     for (int i = 0; i < n; ++i) { double x = std::isfinite(in[i]) ? in[i] : 0; pk = std::max(pk, std::abs(x)); gIn += .002 * (ti - gIn); if (th > -99.5) { gateEnv = std::max(std::abs(x), gateEnv * rel); const double w = gateEnv > thr ? 1 : std::pow(gateEnv / thr, 3); gateGain += (w > gateGain ? att : dec) * (w - gateGain); } else gateGain = 1; mono[(size_t) i] = x * gIn * gateGain; scopeIn[(size_t) ((sp + i) & (kScope - 1))].store((float) mono[(size_t) i], std::memory_order_relaxed); }
-    auto& os = over[(size_t) osNow]; const int m = os.up(mono.data(), n); double* x = os.data(); const double rate = sr * os.factor(); float ref = 1; const float step = 1.f / (float) (sr * os.factor() * .02);
-    double bypass[4096];
-    for (int k = 0; k < kMaxBlocks; ++k) { const auto kk = (size_t) k; if (! active[kk]) { mixOn[kk] = 0; continue; } const float to = blockOn[kk]->load() > .5f ? 1.f : 0.f; float mx = mixOn[kk]; if (to == 0 && mx == 0) continue;
-        const bool fading = mx != to; if (fading) std::copy(x, x + m, bypass); live[kk].process(x, m, rate); if (fading) for (int i = 0; i < m; ++i) { mx = to > mx ? std::min(to, mx + step) : std::max(to, mx - step); x[i] = bypass[i] + (x[i] - bypass[i]) * mx; } mixOn[kk] = mx; live[kk].probe(volts[kk].data(), kMaxNets); if (to > 0) ref = refVolts[kk]; }
-    os.down(mono.data(), n); for (int i = 0; i < n; ++i) mono[(size_t) i] /= ref;
-    // Neural capture: a recorded black box, deliberately separate from the editable circuits.
     if (auto* p = namPending.exchange(nullptr)) { if (namCur) { namCur->next = namRetired.load(); while (! namRetired.compare_exchange_weak(namCur->next, namCur)) {} } namCur = p; }
-    if (namCur && (namOn || namMix > 0)) { double* d = bypass; const float to = namOn ? 1.f : 0.f; for (int i = 0; i < n; ++i) d[i] = mono[(size_t) i] * namInG; namCur->process(d, n); for (int i = 0; i < n; ++i) { namMix += juce::jlimit(-.002f, .002f, to - namMix); mono[(size_t) i] += (d[i] * namOutG - mono[(size_t) i]) * namMix; } }
-    // Speaker, microphones and impulse responses.
-    if (speakerNow != speakerIdx) { speakerNow = speakerIdx; driver.prepare(sr, gcl::speakers()[(size_t) speakerNow], 1); }
-    driver.drive = .2 + 2 * cone; const bool anyCab = cabOn || irOn[0] || irOn[1]; for (int i = 0; i < n; ++i) { cabMix += juce::jlimit(-.001f, .001f, (anyCab ? 1.f : 0.f) - cabMix); const double y = driver.tick(mono[(size_t) i]); const float s = (float) (mono[(size_t) i] + (y - mono[(size_t) i]) * cabMix); dry.setSample(0, i, s); dry.setSample(1, i, s); }
-    sum.clear(0, n); auto conv = [&](juce::dsp::Convolution& c) { for (int k = 0; k < 2; ++k) wet.copyFrom(k, 0, dry, k, 0, n); juce::dsp::AudioBlock<float> bl(wet); auto sub = bl.getSubBlock(0, (size_t) n); c.process(juce::dsp::ProcessContextReplacing<float>(sub)); };
-    const float cabTo = cabOn ? 1.f : 0.f; { auto& g = mixOnCab; if (cabTo > 0 || g > 0) { conv(cabConv); for (int i = 0; i < n; ++i) { g += juce::jlimit(-.001f, .001f, cabTo - g); for (int k = 0; k < 2; ++k) sum.addSample(k, i, wet.getSample(k, i) * g); } } }
-    for (int s = 0; s < 2; ++s) { const float to = irOn[s] ? 1.f : 0.f; if (to == 0 && irMix[s] == 0) continue; conv(irConv[s]); auto& t = *tone;
-        if (t.loNow[s] != irLo[s] || t.hiNow[s] != irHi[s]) { t.loNow[s] = irLo[s]; t.hiNow[s] = irHi[s]; const auto lo = juce::dsp::IIR::ArrayCoefficients<float>::makeHighPass(sr, std::max(10.f, t.loNow[s])); const auto hi = juce::dsp::IIR::ArrayCoefficients<float>::makeLowPass(sr, (float) std::min((double) t.hiNow[s], sr * .45)); for (int c = 0; c < 2; ++c) { *t.lo[s][c].coefficients = lo; *t.hi[s][c].coefficients = hi; } }
-        for (int i = 0; i < n; ++i) { irMix[s] += juce::jlimit(-.001f, .001f, to - irMix[s]); t.dNow[s] += .001f * (irDelay[s] * (float) sr * .001f - t.dNow[s]); t.gL[s] += .002f * (irL[s] - t.gL[s]); t.gR[s] += .002f * (irR[s] - t.gR[s]); for (int c = 0; c < 2; ++c) { t.delay[s].pushSample(c, t.hi[s][c].processSample(t.lo[s][c].processSample(wet.getSample(c, i)))); const float v = t.delay[s].popSample(c, t.dNow[s]); sum.addSample(c, i, v * irMix[s] * (c ? t.gR[s] : t.gL[s])); } } }
+    const juce::uint64 now = orderUsed.load(std::memory_order_relaxed); auto item = [now](int k) { return k < 16 ? (int) ((now >> (4 * k)) & 15) : 15; };
+    double work[4096]; bool stereo = false; int run = 0; const double glide = 1 - std::exp(-1 / (sr * .004));
+    for (int k = 0; item(k) != 15;) {
+        if (stereo) { for (int i = 0; i < n; ++i) mono[(size_t) i] = .5 * (sum.getSample(0, i) + sum.getSample(1, i)); stereo = false; }      // circuits and captures are mono devices
+        if (item(k) == 10) {        // neural capture: a recorded black box, deliberately separate from the editable circuits
+            if (namCur && (namOn || namMix > 0)) { const float to = namOn ? 1.f : 0.f; for (int i = 0; i < n; ++i) work[i] = mono[(size_t) i] * namInG; namCur->process(work, n); for (int i = 0; i < n; ++i) { namMix += juce::jlimit(-.002f, .002f, to - namMix); mono[(size_t) i] += (work[i] * namOutG - mono[(size_t) i]) * namMix; } }
+            ++k; continue; }
+        if (item(k) == 11) { cabinetStage(n, sr); stereo = true; ++k; continue; }
+        // A run of circuits, in volts, at the oversampled rate.
+        auto& os = over[(size_t) std::min(run, 2)][(size_t) osNow]; const int m = os.up(mono.data(), n); double* x = os.data(); const double rate = sr * os.factor(), gl = glide / os.factor(); const float step = (float) (1 / (rate * .02));
+        int prev = -1; bool inLoop = false; double loopRef = 1;
+        for (; item(k) < 10; ++k) { const auto kk = (size_t) item(k); if (! active[kk]) { mixOn[kk] = 0; continue; } const float to = blockOn[kk]->load() > .5f ? 1.f : 0.f; float mx = mixOn[kk]; if (to == 0 && mx == 0) continue;
+            // Level matching, as an effects loop does it: a pedal after an amp stage gets a padded send, and the next
+            // amp stage gets the level back. After a speaker output the pad is a load box, with nothing to give back.
+            double g = 1; if (to > 0) { const bool low = lowVolt[kk]; const double pr = prev >= 0 ? std::max(1e-3, (double) refVolts[(size_t) prev].load()) : 1;
+                if (low) { if (prev >= 0 && ! lowVolt[(size_t) prev] && ! inLoop) { g = 1 / pr; inLoop = true; loopRef = speakerLevel[(size_t) prev] ? 1 : pr; } }
+                else if (inLoop) { g = loopRef; inLoop = false; } else if (prev >= 0 && speakerLevel[(size_t) prev]) g = 1 / pr;
+                prev = (int) kk; }
+            auto& pg = preGain[kk]; if (mx == 0) pg = g; const bool fading = mx != to; if (fading) std::copy(x, x + m, work); if (pg != g || g != 1) for (int i = 0; i < m; ++i) { pg += gl * (g - pg); x[i] *= pg; } if (std::abs(pg - g) < 1e-9 * g) pg = g;
+            live[kk].process(x, m, rate); if (fading) for (int i = 0; i < m; ++i) { mx = to > mx ? std::min(to, mx + step) : std::max(to, mx - step); x[i] = work[i] + (x[i] - work[i]) * mx; } mixOn[kk] = mx; live[kk].probe(volts[kk].data(), kMaxNets); }
+        os.down(mono.data(), n); const double want = inLoop || prev < 0 ? 1 : 1 / std::max(1e-3, (double) refVolts[(size_t) prev].load()); auto& eg = endGain[(size_t) std::min(run, 2)]; if (eg == 0) eg = want;
+        for (int i = 0; i < n; ++i) { eg += glide * (want - eg); mono[(size_t) i] *= eg; } ++run;
+    }
+    if (! stereo) { for (int c = 0; c < 2; ++c) for (int i = 0; i < n; ++i) sum.setSample(c, i, (float) mono[(size_t) i]); }
+    // A new playing order is adopted behind a few milliseconds of fade; every circuit keeps its state.
+    const double fadeTo = order.load(std::memory_order_acquire) == now ? 1 : 0, fadeStep = 1 / (sr * .006);
     const double to = juce::Decibels::decibelsToGain(pOut->load()); float opk = 0; const int outs = getTotalNumOutputChannels();
-    for (int i = 0; i < n; ++i) { gOut += .002 * (to - gOut); float l = (sum.getSample(0, i) + dry.getSample(0, i) * (1 - cabMix)) * (float) gOut, r = (sum.getSample(1, i) + dry.getSample(1, i) * (1 - cabMix)) * (float) gOut; if (! std::isfinite(l)) l = 0; if (! std::isfinite(r)) r = 0; l = juce::jlimit(-4.f, 4.f, l); r = juce::jlimit(-4.f, 4.f, r); if (outs > 1) { b.setSample(0, at + i, l); b.setSample(1, at + i, r); } else b.setSample(0, at + i, .5f * (l + r)); opk = std::max({ opk, std::abs(l), std::abs(r) }); scopeOut[(size_t) ((sp + i) & (kScope - 1))].store(.5f * (l + r), std::memory_order_relaxed); }
+    for (int i = 0; i < n; ++i) { gOut += .002 * (to - gOut); chainGain = fadeTo > chainGain ? std::min(fadeTo, chainGain + fadeStep) : std::max(fadeTo, chainGain - fadeStep); const float og = (float) (gOut * chainGain); float l = sum.getSample(0, i) * og, r = sum.getSample(1, i) * og; if (! std::isfinite(l)) l = 0; if (! std::isfinite(r)) r = 0; l = juce::jlimit(-4.f, 4.f, l); r = juce::jlimit(-4.f, 4.f, r); if (outs > 1) { b.setSample(0, at + i, l); b.setSample(1, at + i, r); } else b.setSample(0, at + i, .5f * (l + r)); opk = std::max({ opk, std::abs(l), std::abs(r) }); scopeOut[(size_t) ((sp + i) & (kScope - 1))].store(.5f * (l + r), std::memory_order_relaxed); }
+    if (fadeTo == 0 && chainGain == 0) { orderUsed = order.load(); endGain.fill(0); }
     scopePos.store((sp + n) & (kScope - 1), std::memory_order_release); inPeak = std::max((float) pk, inPeak * .93f); outPeak = std::max(opk, outPeak * .93f);
 }
 juce::AudioProcessorEditor* Processor::createEditor() { return new Editor(*this); }

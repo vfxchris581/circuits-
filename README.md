@@ -4,23 +4,23 @@ Design guitar amplifiers and pedals from individual electronic parts and play th
 
 There is no distortion algorithm in this project. The schematic you draw is solved as an electrical network at every sample, and the sound is the voltage at the output jack.
 
-## What works now (0.2.0)
+## What works now (0.3.0)
 
 - **Circuit solver.** Full nodal analysis with Newton's method, exact elimination of the linear part, trapezoidal integration, DC operating point, small-signal response, harmonic analysis.
 - **Parts.** 20 tube types, 20 diodes and rectifiers, bipolar transistors, JFETs, MOSFETs, op-amps (gain-bandwidth, slew rate and supply clipping), resistors, capacitors, pots, switches, chokes, output and power transformers with core saturation, reactive speaker loads, DC supplies with sag, AC mains.
-- **34 reference circuits.** Four preamps, four power amps, two complete single-ended amps and 24 pedals: drives and fuzzes, boosts, buffer, compressor, noise gate, EQ, wah, phaser, flanger, chorus, tremolo, analog and digital delay, reverb, octave up and sub-octave. All are ordinary editable schematics.
+- **41 reference circuits.** Seven preamps, seven power amps, two complete single-ended amps and 25 pedals and effects. Amp families: Marshall, Fender, Vox, Soldano, Hiwatt, Orange and Dumble-style. All are ordinary editable schematics.
+- **Reverb.** A reverb DSP chip (plate, room, hall) and a tube-driven spring tank.
 - **Delay and modulation chips.** Bucket-brigade lines (MN3007 and others), PT2399, CA3080 and LM13700, photocell optocouplers and CD4013 dividers. LFOs are real oscillator circuits, not hidden generators.
 - **Net labels.** Name a net and it joins every label with the same name.
 - **Schematic editor.** Drag, wire, rotate, copy, merge circuits, undo and redo, live voltages on every wire.
 - **Live editing.** New circuits are built on a background thread and faded in. Pots continue from the charge on every capacitor.
-- **Chain.** Up to six circuits, a NAM capture slot, a designed cabinet with three microphones, two IR loaders.
+- **Chain in any order.** Up to ten circuits, a NAM capture and the cabinet stage (three mics, two IR loaders). Drag a card to move it; circuits keep running, so delay and reverb tails survive. Levels between pedals and amp stages are matched automatically, like an effects loop.
 - **Displays.** Frequency and phase response, harmonics, oscilloscope, spectrum, bias table.
-- **32 host parameters** follow the pots in your circuits. Sessions store the whole rig, including IR and NAM files.
+- **64 host parameters** follow the pots in your circuits. Sessions store the whole rig, including IR and NAM files.
 
 ## Not built yet
 
 - Pitch shifting by musical intervals. The octave pedals and chorus vibrato are analog; a harmoniser needs a digital chip model.
-- Hiwatt, Orange and Dumble-style amplifiers.
 - Realistic chassis and pedal enclosure graphics.
 - Saving your own component models. Part values are editable; tube and transistor curves are not.
 - Relay coils (contacts are available as switches).
@@ -29,7 +29,7 @@ There is no distortion algorithm in this project. The schematic you draw is solv
 
 `tests/compare_spice.py` runs the reference circuits in ngspice and compares it with this engine.
 
-| Compared with ngspice | Worst case over 24 circuits |
+| Compared with ngspice | Worst case over 30 circuits |
 | --- | --- |
 | DC bias voltage | below 0.01 mV |
 | Frequency response, 20 Hz to 20 kHz | below 0.0001 dB |
@@ -41,6 +41,9 @@ That shows the equations are solved correctly. How closely the equations match r
 
 - Tube curves are fitted to datasheet operating points. Plate current and transconductance are within 6 % at those points (`tests/test_core.cpp`). The KT77 bias point and the grid-current constants for tubes other than the 12AX7 are estimates.
 - Bucket-brigade clock drivers are idealised: one control voltage sets the clock rate. PT2399 converter noise and clock bleed are not modelled. Photocell curves are representative.
+- The reverb chip runs an original algorithm, not a copy of a commercial chip's program. The spring tank is a dispersive delay model with typical tank figures, not a measured tank.
+- Hiwatt, Orange and Dumble-style component values are representative, not transcribed from a particular amp.
+- Circuits and captures are mono. Anything placed after the cabinet stage therefore plays in mono.
 - "Style" pedals follow the layout of the originals with some simplifications, stated in each circuit's notes.
 - Semiconductor and op-amp values are typical datasheet figures.
 - **Speakers, cabinets and microphones are approximations of published curves, not measurements.** Load a measured IR when you need a specific cabinet.

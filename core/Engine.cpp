@@ -26,6 +26,9 @@ Netlist flatten(const Circuit& c) {
             case Kind::Opto: { auto& m = pick(optos(), p.model); dev(D::Opto, &m, { pt(pin(0), pin(1)), pt(pin(2), pin(3)) }); break; }
             case Kind::Bbd: { auto& m = pick(bbds(), p.model); R(pin(0), 0, 1e6); R(pin(2), 0, 1e8); n.res.push_back({ pin(1), 0, 1e-3 }); n.chips.push_back({ Netlist::Chip::Bbd, p.uid, pin(0), pin(2), pin(1), 1e3, &m, g("clk"), g("vref"), g("sens") }); break; }
             case Kind::EchoChip: { auto& m = pick(echoes(), p.model); R(pin(0), 0, 1e6); R(pin(2), 0, 10); n.src.push_back({ pin(2), 0, 0.25, 0, false }); n.res.push_back({ pin(1), 0, 1e-2 }); n.chips.push_back({ Netlist::Chip::Echo, p.uid, pin(0), pin(2), pin(1), 100, &m }); break; }
+            case Kind::ReverbChip: { auto& m = pick(reverbs(), p.model); R(pin(0), 0, 1e6); R(pin(2), 0, 1e7); R(pin(3), 0, 1e7); n.res.push_back({ pin(1), 0, 1e-2 }); n.chips.push_back({ Netlist::Chip::Reverb, p.uid, pin(0), pin(2), pin(1), 100, &m, 0, 0, 0, pin(3) }); break; }
+            case Kind::SpringTank: {     // drive coil, current sensed across its own resistance; pickup coil in series with the output
+                auto& m = pick(tanks(), p.model); const int s = node(), o = node(); X(pin(0), s, false, m.lin, 1e-3); R(s, 0, m.rin); n.res.push_back({ o, 0, 1 / m.rout }); X(o, pin(1), false, m.lout, 1); n.chips.push_back({ Netlist::Chip::Spring, p.uid, s, 0, o, m.rout, &m }); break; }
             case Kind::Divider: { auto& m = pick(dividers(), p.model); R(pin(0), 0, 1e7); n.res.push_back({ pin(1), 0, 2e-3 }); n.chips.push_back({ Netlist::Chip::Divide, p.uid, pin(0), 0, pin(1), 500, &m, g("vdd") }); break; }
             case Kind::Input: { double r = std::max(1.0, g("rs")); R(pin(0), 0, r); n.src.push_back({ pin(0), 0, 1 / r, 0, true }); break; }
             case Kind::Output: n.outs.push_back({ pin(0), 1.0 }); break;
@@ -90,7 +93,7 @@ Netlist flatten(const Circuit& c) {
     // A net that touches only one pin floats; the solver ties it down but the user should know.
     std::vector<int> cnt((size_t) n.nets.count); for (auto& [k, i] : n.nets.of) ++cnt[(size_t) i];
     for (auto& p : c.parts) for (int i = 0; i < (int) info(p.kind).pins.size(); ++i) { int a = n.nets.at(p.uid, i);
-        if (a > 0 && cnt[(size_t) a] == 1 && p.kind != Kind::Junction && p.kind != Kind::Label && p.kind != Kind::Pot) n.warnings.push_back(p.name + " pin " + info(p.kind).pins[(size_t) i].name + " is not connected"); }
+        if (a > 0 && cnt[(size_t) a] == 1 && p.kind != Kind::Junction && p.kind != Kind::Label && p.kind != Kind::Pot && ! (p.kind == Kind::OutputTransformer && i == 1)) n.warnings.push_back(p.name + " pin " + info(p.kind).pins[(size_t) i].name + " is not connected"); }
     if (n.outs.empty()) n.warnings.push_back("No output jack: the circuit is silent");
     return n;
 }
@@ -246,7 +249,7 @@ bool Engine::carryState(const Engine& o) {
     if (o.signature.size() != signature.size() || o.signature != signature) return false;
     std::copy(o.s.begin(), o.s.end(), s.begin()); std::copy(o.v.begin(), o.v.end(), v.begin()); std::copy(o.vPrev.begin(), o.vPrev.end(), vPrev.begin()); std::copy(o.vPrev2.begin(), o.vPrev2.end(), vPrev2.begin());
     std::copy(o.coreFlux.begin(), o.coreFlux.end(), coreFlux.begin()); std::copy(o.coreV.begin(), o.coreV.end(), coreV.begin()); std::copy(o.phase.begin(), o.phase.end(), phase.begin());
-    for (size_t k = 0; k < chip.size(); ++k) { auto& a = chip[k]; auto& b = o.chip[k]; std::copy(b.ring.begin(), b.ring.end(), a.ring.begin()); a.at = b.at; a.count = b.count; a.phase = b.phase; a.held = b.held; a.out = b.out; a.vin = b.vin; a.ctl = b.ctl; a.high = b.high; a.q = b.q; }
+    for (size_t k = 0; k < chip.size(); ++k) { auto& a = chip[k]; auto& b = o.chip[k]; std::copy(b.ring.begin(), b.ring.end(), a.ring.begin()); a.at = b.at; a.count = b.count; a.phase = b.phase; a.held = b.held; a.out = b.out; a.vin = b.vin; a.ctl = b.ctl; a.high = b.high; a.q = b.q; if (a.reverb.ready()) a.reverb.copyFrom(b.reverb); if (a.spring.ready()) a.spring.copyFrom(b.spring); }
     lastOut = o.lastOut; return true;
 }
 
@@ -327,6 +330,7 @@ void Engine::startChips() {
     chip.assign(net.chips.size(), {}); chipCtlDc.clear();
     for (size_t k = 0; k < chip.size(); ++k) { auto& c = net.chips[k]; auto& t = chip[k]; t.vin = dcX[(size_t) c.in]; t.ctl = dcX[(size_t) c.ctl]; chipCtlDc.push_back(t.ctl); t.high = t.vin > c.p0 / 2;
         if (c.type == Netlist::Chip::Divide) continue;
+        if (c.type == Netlist::Chip::Reverb || c.type == Netlist::Chip::Spring) { t.bias = t.out = t.vin; if (c.type == Netlist::Chip::Reverb) t.reverb.prepare(fs, *(const ReverbModel*) c.model); else t.spring.prepare(fs, *(const TankModel*) c.model); continue; }
         const int n = c.type == Netlist::Chip::Bbd ? ((const BbdModel*) c.model)->stages / 2 : ((const EchoModel*) c.model)->cells;   // a bucket brigade holds one sample for every two stages
         t.bias = t.held = t.out = t.vin; t.ring.assign((size_t) n, 0.f); }
 }
@@ -338,6 +342,8 @@ void Engine::tickChips() {
             const double up = c.p0 * .52, dn = c.p0 * .42; double frac = 1; const bool was = t.q;
             if (! t.high && in > up) { t.high = true; frac = std::clamp((up - t.vin) / std::max(1e-12, in - t.vin), 0.0, 1.0); if (++t.count >= ((const DividerModel*) c.model)->ratio / 2) { t.count = 0; t.q = ! t.q; } } else if (t.high && in < dn) t.high = false;
             t.out = c.p0 * (was * frac + t.q * (1 - frac)); t.vin = in; continue; }
+        if (c.type == Netlist::Chip::Reverb) { const double sat = ((const ReverbModel*) c.model)->sat; t.out = t.bias + t.reverb.tick(sat * std::tanh((in - t.bias) / sat), nodeVolts(c.ctl) / 3.3, nodeVolts(c.ctl2) / 3.3); continue; }
+        if (c.type == Netlist::Chip::Spring) { t.out = t.bias + ((const TankModel*) c.model)->gain * t.spring.tick(in - t.bias); continue; }
         const double ctl = nodeVolts(c.ctl), per = chipClock(c, ctl) / fs; const double sat = c.type == Netlist::Chip::Bbd ? ((const BbdModel*) c.model)->sat : ((const EchoModel*) c.model)->sat;
         double now = 0, acc = 0; const double span = 1 / std::max(per, 1e-9); double next = (1 - t.phase) * span;
         while (next <= 1) { acc += t.held * (next - now); now = next; const double x = (t.vin + (in - t.vin) * next - t.bias) / sat; const double y = sat * std::tanh(x); t.held = t.bias + t.ring[(size_t) t.at]; t.ring[(size_t) t.at] = (float) y; if (++t.at == (int) t.ring.size()) t.at = 0; next += span; }
@@ -360,7 +366,7 @@ std::vector<Cx> Engine::acSolve(double hz, const std::vector<Cx>& rhs) const {
     for (auto& e : net.react) G(e.a, e.b, e.cap ? jw * e.val / (1.0 + jw * e.val * e.r) : 1.0 / (e.r + jw * e.val));
     for (auto& e : net.vccs) { add(e.p, e.sp, e.gm); add(e.p, e.sn, -e.gm); add(e.n, e.sp, -e.gm); add(e.n, e.sn, e.gm); }
     for (size_t k = 0; k < net.wind.size(); ++k) { auto& w = net.wind[k]; const int b = nn + 1 + (int) k; add(w.a, b, 1); add(w.b, b, -1); add(w.core, b, -w.turns); add(b, w.a, 1); add(b, w.b, -1); add(b, w.core, -w.turns); }
-    for (size_t k = 0; k < net.chips.size(); ++k) { auto& c = net.chips[k]; if (c.type == Netlist::Chip::Divide) continue; const double f = chipClock(c, chipCtlDc[k]), tau = (c.type == Netlist::Chip::Bbd ? ((const BbdModel*) c.model)->stages / 2 : ((const EchoModel*) c.model)->cells) / f, w = kPi * hz / f; add(c.out, c.in, -std::exp(-jw * tau) * (std::sin(w) / w) / c.rout); }
+    for (size_t k = 0; k < net.chips.size(); ++k) { auto& c = net.chips[k]; if (c.type != Netlist::Chip::Bbd && c.type != Netlist::Chip::Echo) continue; const double f = chipClock(c, chipCtlDc[k]), tau = (c.type == Netlist::Chip::Bbd ? ((const BbdModel*) c.model)->stages / 2 : ((const EchoModel*) c.model)->cells) / f, w = kPi * hz / f; add(c.out, c.in, -std::exp(-jw * tau) * (std::sin(w) / w) / c.rout); }
     for (size_t k = 0; k < net.dev.size(); ++k) { auto& d = net.dev[k]; const int a = devAt[k];
         if (d.type == Netlist::Dev::Core) { double q; coreCurrent(coreFluxDc[(size_t) kdev[k].core], d.p0, d.p1, q); G(d.ports[0].sp, 0, q / jw); continue; }
         for (size_t r = 0; r < d.ports.size(); ++r) for (size_t c = 0; c < d.ports.size(); ++c) { const double g = dcG[((size_t) a + r) * 3 + c]; if (g == 0) continue; auto& o = d.ports[r]; auto& q = d.ports[c]; add(o.ip, q.sp, g); add(o.ip, q.sn, -g); add(o.in, q.sp, -g); add(o.in, q.sn, g); } }

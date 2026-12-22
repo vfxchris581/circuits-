@@ -64,6 +64,8 @@ static std::vector<KindInfo> makeKinds() {
     set(Kind::Bbd,      { "bbd", "Bucket-brigade delay", "U", { { "in", 0, 0 }, { "out", 6, 0 }, { "clock CV", 3, 2 } },
         { { "clk", "Clock rate at the reference CV", "Hz", 2e3, 2e6, 100e3 }, { "vref", "Reference CV", "V", -20, 20, 4.5 }, { "sens", "Clock sensitivity", "oct/V", -5, 5, 0.5 } }, "MN3007 (1024 stages)" });
     set(Kind::EchoChip, { "echochip", "Digital echo chip", "U", { { "in", 0, 0 }, { "out", 6, 0 }, { "time", 3, 2 } }, {}, "PT2399" });
+    set(Kind::ReverbChip, { "reverbchip", "Reverb DSP chip", "U", { { "in", 0, 0 }, { "out", 6, 0 }, { "decay", 2, 2 }, { "tone", 4, 2 } }, {}, "Plate program" });
+    set(Kind::SpringTank, { "springtank", "Spring reverb tank", "TANK", { { "in", 0, 0 }, { "out", 6, 0 } }, {}, "Long tank, 3 springs" });
     set(Kind::Divider,  { "divider", "Flip-flop octave divider", "U", { { "in", 0, 0 }, { "out", 6, 0 } }, { { "vdd", "Logic supply", "V", 1, 18, 9 } }, "CD4013 divide by 2" });
     return k;
 }
