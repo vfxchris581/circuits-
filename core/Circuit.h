@@ -10,7 +10,8 @@ enum class Kind {
     Ground, Junction, Input, Output, Supply, AcSource,
     Resistor, Pot, Capacitor, Inductor, Switch, SwitchDT,
     Diode, Triode, Pentode, Bjt, Jfet, Mosfet, OpAmp,
-    OutputTransformer, PowerTransformer, Speaker, Count
+    OutputTransformer, PowerTransformer, Speaker,
+    Label, Ota, Opto, Bbd, EchoChip, Divider, Count
 };
 
 struct ParamDef { std::string id, label, unit; double min, max, def; };
@@ -48,7 +49,7 @@ struct Circuit {
     Component& add(Kind, int x, int y, int rot = 0, const std::string& model = {});
     void remove(int uid);
     void connect(PinRef, PinRef);                       // ignores duplicates and self-wires
-    void merge(const Circuit&, int dx, int dy);         // paste another circuit into this one
+    void merge(const Circuit&, int dx, int dy, bool joinLabels = false);         // paste another circuit into this one
     std::string save() const;
     static bool load(const std::string& text, Circuit& out, std::string& error);
 };

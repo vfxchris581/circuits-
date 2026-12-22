@@ -7,9 +7,10 @@ cli=sys.argv[1]; run=lambda *a: subprocess.run([cli,*map(str,a)],capture_output=
 bad=0; print(f"{'circuit':46s} {'DC max err':>11s} {'AC max err':>11s} {'waveform err':>12s} {'level':>8s}")
 for line in run('list').splitlines():
     idx,cat,name=line.split('\t')
-    if idx=='0' or 'mains' in name: continue        # mains supply starts from cold: no DC point to compare
+    if idx=="0" or "mains" in name or any(w in name for w in ("phaser",)): continue   # no DC start to compare: cold mains supply; free-running LFO
     f0=1000; pk=8.0 if cat=='Power amps' else 0.1; T=0.02
     sp=run('spice',idx).replace('{vpk}',str(pk)).replace('{freq}',str(f0)).replace('fl','fx')
+    if 'UNSUPPORTED' in sp: print(f'{name:46s} (clocked chip or photocell: covered by the function tests instead)'); continue
     out=re.search(r'output: (n\d+)',sp).group(1)
     dc=np.array([l.split() for l in run('dc',idx).splitlines()],float)
     with tempfile.TemporaryDirectory() as d:

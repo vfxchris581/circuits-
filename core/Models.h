@@ -11,6 +11,11 @@ struct BjtModel { std::string name; bool pnp; double is, nf, bf, br, vaf, cbe, c
 struct JfetModel { std::string name; double idss, vp, lam, cgs, cgd; };
 struct MosfetModel { std::string name; double vth, k, lam, cgs, cgd; };
 struct OpAmpModel { std::string name; double a0, gbw, slew, rin, rout, headHi, headLo; };
+struct OtaModel { std::string name; double is, gain; };                         // gain: output current / bias current
+struct OptoModel { std::string name; double is, n, g1, gamma, dark, attack, release; };   // g1: cell conductance at 1 mA
+struct BbdModel { std::string name; int stages; double sat; };                 // sat: volts of swing where the output flattens
+struct EchoModel { std::string name; int cells; double base, perOhm, sat; };   // delay = base + perOhm * R(time pin)
+struct DividerModel { std::string name; int ratio; };
 struct CapModel { std::string name; double esr, leak; };
 struct ResModel { std::string name; double vcr, tol; };
 
@@ -21,6 +26,7 @@ const std::vector<BjtModel>& bjts();
 const std::vector<JfetModel>& jfets();
 const std::vector<MosfetModel>& mosfets();
 const std::vector<OpAmpModel>& opamps();
+const std::vector<OtaModel>& otas(); const std::vector<OptoModel>& optos(); const std::vector<BbdModel>& bbds(); const std::vector<EchoModel>& echoes(); const std::vector<DividerModel>& dividers();
 const std::vector<CapModel>& caps();
 const std::vector<ResModel>& resistors();
 
@@ -39,6 +45,7 @@ void evalJfet(const JfetModel&, const double* v, double* i, double* g);         
 void evalMosfet(const MosfetModel&, const double* v, double* i, double* g);              // gs, ds
 
 constexpr double kVt = 0.025852;
+double optoTarget(const OptoModel&, double ledAmps);
 double fastExp(double); double fastLog(double);   // the kernel's own exp and log, exposed for testing
 double potTaper(const std::string& model, double pos);
 

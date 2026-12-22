@@ -3,13 +3,13 @@
 #pragma once
 #include "Models.h"
 namespace gcl {
-enum class Dev : int { Triode, Pentode, Diode, Bjt, Jfet, Mosfet, OpAmp, Core, Vcr };
+enum class Dev : int { Triode, Pentode, Diode, Bjt, Jfet, Mosfet, OpAmp, Core, Vcr, Ota, Opto };
 struct KernelDev { Dev type; int at, ports, core; const void* model; double p0, p1; };
 constexpr int kMaxPorts = 48; constexpr int kBatchBytes = 640;
 struct KernelView {
     int np = 0, stride = 0, devs = 0; const KernelDev* dev = nullptr;
     const double* K = nullptr;                      // np x np, column-major, columns `stride` apart
-    const double* flux = nullptr; const double* fluxV = nullptr; double halfStep = 0; bool dc = false;
+    const double* flux = nullptr; const double* fluxV = nullptr; double halfStep = 0; bool dc = false, bold = false;   // bold: take full Newton steps even when the residual grows
     int tubes = 0; const void* batches = nullptr;   // tubes are the first devices; batches are prepared by the same kernel
 };
 struct Kernel {

@@ -83,6 +83,16 @@ const std::vector<OpAmpModel>& opamps() {
         { "RC4559", 1e5, 4e6, 2e6, 1e6, 75, 1.0, 1.5 }, { "LM358", 1e5, 0.7e6, 0.3e6, 2e6, 300, 1.5, 0.1 } };
     return t;
 }
+const std::vector<OtaModel>& otas() { static const std::vector<OtaModel> t { { "CA3080", 1e-15, 1.0 }, { "LM13700 (half)", 2e-15, 1.0 } }; return t; }
+const std::vector<OptoModel>& optos() {
+    // Photocells vary widely from part to part; these are representative, not measured.
+    static const std::vector<OptoModel> t { { "Medium vactrol", 9.32e-11, 3.73, 1 / 1500.0, .9, 1e-7, .006, .045 }, { "Fast vactrol", 9.32e-11, 3.73, 1 / 4000.0, .9, 1e-7, .0025, .02 }, { "Slow vactrol", 9.32e-11, 3.73, 1 / 700.0, .85, 4e-7, .012, .25 } };
+    return t; }
+const std::vector<BbdModel>& bbds() {
+    static const std::vector<BbdModel> t { { "MN3007 (1024 stages)", 1024, 2.6 }, { "MN3207 (1024 stages)", 1024, 1.4 }, { "MN3204 (512 stages)", 512, 1.4 }, { "SAD512 (512 stages)", 512, 2.4 }, { "MN3008 (2048 stages)", 2048, 2.6 }, { "MN3005 (4096 stages)", 4096, 2.6 }, { "MN3205 (4096 stages)", 4096, 1.4 } };
+    return t; }
+const std::vector<EchoModel>& echoes() { static const std::vector<EchoModel> t { { "PT2399", 16384, .0297, 11.46e-6, 2.2 } }; return t; }
+const std::vector<DividerModel>& dividers() { static const std::vector<DividerModel> t { { "CD4013 divide by 2", 2 }, { "CD4013 divide by 4", 4 } }; return t; }
 const std::vector<CapModel>& caps() {
     static const std::vector<CapModel> t { { "Film", 0.05, 1e11 }, { "Ceramic", 0.5, 1e10 }, { "Electrolytic", 1.5, 1e8 }, { "Silver mica", 0.1, 1e12 }, { "Paper in oil", 2, 1e9 }, { "Tantalum", 2, 2e8 } };
     return t;
@@ -98,7 +108,8 @@ std::vector<std::string> modelNames(Kind k) {
         case Kind::Diode: all(diodes()); break;     case Kind::Bjt: all(bjts()); break;
         case Kind::Jfet: all(jfets()); break;       case Kind::Mosfet: all(mosfets()); break;
         case Kind::OpAmp: all(opamps()); break;     case Kind::Capacitor: all(caps()); break;
-        case Kind::Resistor: all(resistors()); break;
+        case Kind::Resistor: all(resistors()); break; case Kind::Ota: all(otas()); break; case Kind::Opto: all(optos()); break;
+        case Kind::Bbd: all(bbds()); break; case Kind::EchoChip: all(echoes()); break; case Kind::Divider: all(dividers()); break;
         case Kind::Pot: r = { "Audio", "Linear", "Reverse audio" }; break;
         default: break;
     }
@@ -115,6 +126,7 @@ void evalDiode(const DiodeModel& m, double v, double& i, double& g) { dDiode(m, 
 void evalBjt(const BjtModel& m, const double* v, double* i, double* g) { dBjt(m, v, i, g); }
 void evalJfet(const JfetModel& m, const double* v, double* i, double* g) { dJfet(m, v, i, g); }
 void evalMosfet(const MosfetModel& m, const double* v, double* i, double* g) { dMosfet(m, v, i, g); }
+double optoTarget(const OptoModel& m, double led) { double d; return optoG(m, led, d); }
 double fastExp(double x) { return fexp(x); }
 double fastLog(double x) { return flog(x); }
 double potTaper(const std::string& t, double p) {

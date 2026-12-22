@@ -21,7 +21,10 @@ struct Netlist {
     struct Source { int a, b; double amps; double freq; bool input; };   // current injected into a
     using Dev = gcl::Dev;
     struct Port { int sp, sn, ip, in; };
-    struct Device { Dev type; int uid; const void* model; double p0 = 0, p1 = 0, p2 = 0; std::vector<Port> ports; };
+    struct Device { Dev type; int uid; const void* model; double p0 = 0, p1 = 0, p2 = 0; std::vector<Port> ports; int react = -1; };
+    // Clocked chips: an output buffer (rout to ground) whose voltage comes from the chip's own memory.
+    struct Chip { enum Type { Bbd, Echo, Divide } type; int uid, in, ctl, out; double rout; const void* model; double p0 = 0, p1 = 0, p2 = 0; };
+    std::vector<Chip> chips;
     int nodes = 1;
     std::vector<Res> res; std::vector<Vccs> vccs; std::vector<React> react; std::vector<Winding> wind;
     std::vector<Source> src; std::vector<Device> dev;
@@ -73,18 +76,22 @@ private:
     struct alignas(32) BatchBytes { char b[kBatchBytes]; }; std::vector<BatchBytes> batches; int tubes = 0; void makeBatches();
     KernelView kview(bool dc) const;
     Vec s, sNext, z, v, vPrev, vPrev2, cur, dcX; std::vector<double> coreFlux, coreV, coreFluxDc, phase, dphase; std::vector<int> acIdx;
+    struct ChipState { std::vector<float> ring; int at = 0, count = 0; double phase = 0, held = 0, out = 0, vin = 0, bias = 0, ctl = 0; bool high = false, q = false; };
+    std::vector<ChipState> chip; std::vector<int> chipIdx; std::vector<double> chipCtlDc;
+    double chipClock(const Netlist::Chip&, double ctl) const; void tickChips(); void startChips(); double nodeVolts(int node) const;
     int constIdx = 0; double lastOut = 0;
     std::vector<double> dcG;                           // device conductance blocks at the operating point
-    struct Junction { int port; double sign, knee; }; std::vector<Junction> junctions;
+    struct Junction { int port; double sign, knee; }; std::vector<Junction> junctions; std::vector<std::pair<int, double>> opamps;
     struct Rest { Vec s, v, flux, fluxV; } rest; long stuck = 0;   // settled state, kept for recovery
     long fails = 0, iters = 0, ticks = 0;
 
-    void probeAll(double*, int) const;
+    void probeAll(double*, int) const; void startOscillators();
+    struct Trigger { int port, top, bottom; double headHi, headLo; }; std::vector<Trigger> triggers;   // op-amps wired with positive feedback
     Vec assemble(double T, bool dc) const;             // system matrix
     bool reduce(double T, bool dc);
     bool solveDc(std::string& error);
     void evalDevices(const double* v, double* i, double* G, bool dc) const { kern->eval(kview(dc), v, i, G); }
-    int newton(const double* p, double* v, double* i, bool dc, int maxIt, double tolA, double tolR) const { return kern->newton(kview(dc), p, v, i, maxIt, tolA, tolR); }
+    int newton(const double* p, double* v, double* i, bool dc, int maxIt, double tolA, double tolR, bool bold = false) const { auto k = kview(dc); k.bold = bold; return kern->newton(k, p, v, i, maxIt, tolA, tolR); }
     std::vector<std::complex<double>> acSolve(double hz, const std::vector<std::complex<double>>& rhs) const;
 };
 

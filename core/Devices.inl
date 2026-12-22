@@ -66,5 +66,10 @@ GCL_IN void dFet(double beta, double vt, double lam, const double* v, double* i,
 }
 GCL_IN void dJfet(const JfetModel& m, const double* v, double* i, double* g) { double d; const double e = lexp(v[0] / kVt, d); i[0] = 1e-14 * (e - 1); g[0] = 1e-14 * d / kVt; dFet(m.idss / (m.vp * m.vp), m.vp, m.lam, v, i, g); }
 GCL_IN void dMosfet(const MosfetModel& m, const double* v, double* i, double* g) { i[0] = g[0] = 0; dFet(m.k, m.vth, m.lam, v, i, g); if (v[1] < 0) { double d; const double e = lexp(-v[1] / kVt, d); i[1] -= 1e-13 * (e - 1); g[3] += 1e-13 * d / kVt; } }
+// Output current = bias current * tanh(vd / 2Vt); the bias pin is one junction above V-.
+GCL_IN void dOta(const OtaModel& m, const double* v, double* i, double* g) { double d; const double e = lexp(v[1] / kVt, d), ib = m.is * (e - 1), gb = m.is * d / kVt, th = ftanh(v[0] / (2 * kVt)); i[1] = ib; g[2] = 0; g[3] = gb; i[0] = m.gain * ib * th; g[0] = m.gain * dmax(ib, 0) * (1 - th * th) / (2 * kVt); g[1] = m.gain * gb * th; }
+// Steady-state photocell conductance for a LED current.
+GCL_IN double optoG(const OptoModel& m, double led, double& d) { if (led < 1e-9) { d = 0; return m.dark; } const double p = m.g1 * fpow(led * 1e3, m.gamma); d = m.gamma * p / led; return m.dark + p; }
+GCL_IN void dOpto(const OptoModel& m, bool dc, double state, const double* v, double* i, double* g) { double d; const double nv = m.n * kVt, e = lexp(v[0] / nv, d); i[0] = m.is * (e - 1); g[0] = m.is * d / nv; g[1] = g[2] = 0; if (dc) { double q; state = optoG(m, dmin(i[0], 1), q); } i[1] = state * v[1]; g[3] = state; }
 GCL_IN double dCore(double flux, double lp, double sat, double& d) { const double x = flux / sat, x2 = x * x, x4 = x2 * x2, x8 = x4 * x4; d = (1 + 9 * x8) / lp; return flux / lp * (1 + x8); }
 }

@@ -26,6 +26,8 @@ void kEval(const KernelView& k, const double* vv, double* cur, double* G) {
                 // Output swing limits: soft-knee conductances to the actual supply pins.
                 for (int j = 1; j < 3; ++j) { const double x = (u[j] + (j == 1 ? m.headHi : m.headLo)) / kVt; if (x < -40) { c[j] = 0; g[4 * j] = 0; } else { double sg; c[j] = 0.05 * kVt * softplus(x, sg); g[4 * j] = 0.05 * sg; } } break; }
             case Dev::Core: if (k.dc) { g[0] = 1e6; c[0] = 1e6 * u[0]; } else { double s; c[0] = dCore(k.flux[d.core] + k.halfStep * (u[0] + k.fluxV[d.core]), d.p0, d.p1, s); g[0] = s * k.halfStep; } break;
+            case Dev::Ota: dOta(*(const OtaModel*) d.model, u, c, t); g[0] = t[0]; g[1] = t[1]; g[3] = t[2]; g[4] = t[3]; break;
+            case Dev::Opto: dOpto(*(const OptoModel*) d.model, k.dc, k.dc ? 0 : k.flux[d.core], u, c, t); g[0] = t[0]; g[1] = t[1]; g[3] = t[2]; g[4] = t[3]; break;
             case Dev::Vcr: c[0] = d.p0 * u[0] * dabs(u[0]); g[0] = 2 * d.p0 * dabs(u[0]); break;
         }
     }
@@ -71,7 +73,10 @@ int kNewton(const KernelView& k, const double* p, double* v, double* i, int maxI
                     case Dev::Jfet: if (c) continue; break;
                     case Dev::Mosfet: if (! c) continue; sgn = -1; break;
                     case Dev::OpAmp: { if (c) { if (dabs(step[a + c]) > 20) { step[a + c] = dsign(20, step[a + c]); limited = true; } continue; }      // tanh stage: never jump across its inflection point
-                        const double w = d.p1 / d.p0, a0 = v[a], a1 = a0 + step[a]; if (a0 * a1 < 0 && dmax(dabs(a0), dabs(a1)) > w) { step[a] = -a0; limited = true; } continue; }
+                        const double w = d.p1 / d.p0, a0 = v[a], a1 = a0 + step[a]; if (a0 * a1 < 0 && dmax(dabs(a0), dabs(a1)) > w) { step[a] = -a0; limited = true; } else if (dabs(a0) <= w && dabs(a1) > 4 * w) { step[a] = dsign(4 * w, a1) - a0; limited = true; } continue; }
+                    case Dev::Ota: if (c) { const auto& b = *(const OtaModel*) d.model; crit = vt * log(vt / (1.4 * b.is)); break; }
+                        { const double a0 = v[a], a1 = a0 + step[a]; if (a0 * a1 < 0 && dmax(dabs(a0), dabs(a1)) > 2 * kVt) { step[a] = -a0; limited = true; } } continue;
+                    case Dev::Opto: { if (c) continue; const auto& b = *(const OptoModel*) d.model; vt = b.n * kVt; crit = vt * log(vt / (1.4 * b.is)); break; }
                     case Dev::Triode: case Dev::Pentode: { const double lim = c == 0 ? 10 : 200; if (dabs(step[a + c]) > lim) { step[a + c] = dsign(lim, step[a + c]); limited = true; } continue; }
                     case Dev::Core: { if (k.dc) continue;    // steep saturation: approach it gradually
                         const double h = k.halfStep / d.p1, x0 = k.flux[d.core] / d.p1 + h * (v[a] + k.fluxV[d.core]), x1 = x0 + h * step[a], cap = dmax(1.0, 1.2 * dabs(x0)); if (dabs(x1) > cap) { step[a] = (dsign(cap, x1) - x0) / h; limited = true; } continue; }
@@ -86,7 +91,7 @@ int kNewton(const KernelView& k, const double* p, double* v, double* i, int maxI
         double a = 1; const double before = err;
         for (int tries = 0;; ++tries) {
             for (int r = 0; r < np; ++r) v[r] = old[r] + a * step[r];
-            kEval(k, v, i, G); err = kResidual(k, p, v, i, f); const bool ok = err == err && err < 1e300; if (ok && (err <= before * 1.5 || tries >= (k.dc ? 8 : 3) || limited)) break; if (tries > 12) return -1;
+            kEval(k, v, i, G); err = kResidual(k, p, v, i, f); const bool ok = err == err && err < 1e300; if (ok && (k.bold || err <= before * 1.5 || tries >= (k.dc ? 8 : 3) || limited)) break; if (tries > 12) return -1;
             a *= 0.4; }
     }
     return -1;

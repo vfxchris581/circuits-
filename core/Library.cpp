@@ -1,5 +1,6 @@
 #include "Library.h"
 #include "Models.h"
+#include <algorithm>
 #include <climits>
 #include <cmath>
 
@@ -7,14 +8,18 @@ namespace gcl {
 namespace {
 // Places parts by net name; ground symbols and shortest wiring are generated.
 struct B {
-    Circuit c; std::map<std::string, std::vector<PinRef>> nets;
+    Circuit c; std::map<std::string, std::vector<PinRef>> nets; std::vector<std::string> labels;   // nets in `labels` are joined by name instead of drawn
     B(const char* n, const char* notes) { c.name = n; c.notes = notes; }
     Component& put(Kind k, const std::string& name, const std::string& model, int x, int y, int r, std::vector<std::string> pins, std::map<std::string, double> par = {}) {
         auto& p = c.add(k, x, y, r, model); if (! name.empty()) p.name = name;
         for (auto& [a, b] : par) p.params[a] = b;
         const int uid = p.uid;
         for (size_t i = 0; i < pins.size(); ++i) {
-            if (pins[i] == "0") { int px, py; c.find(uid)->pinPos((int) i, px, py); auto& g = c.add(Kind::Ground, px, py + 1); c.connect({ uid, (int) i }, { g.uid, 0 }); }
+            if (pins[i] == "0") { int px, py; c.find(uid)->pinPos((int) i, px, py); const bool top = k == Kind::Pot && py < c.find(uid)->y; auto& g = c.add(Kind::Ground, px, py + (top ? -1 : 1), top ? 2 : 0); c.connect({ uid, (int) i }, { g.uid, 0 }); }
+            else if (std::find(labels.begin(), labels.end(), pins[i]) != labels.end()) {
+                int px, py; auto* q = c.find(uid); q->pinPos((int) i, px, py); double mx = 0, my = 0; const int np = (int) info(k).pins.size(); for (int j = 0; j < np; ++j) { int a, d; q->pinPos(j, a, d); mx += a / (double) np; my += d / (double) np; }
+                const double ox = px - mx, oy = py - my; if (np > 1) { if (std::abs(oy) >= std::abs(ox)) py += oy > 0 ? 1 : -1; else px += ox > 0 ? 1 : -1; } else px += 2;
+                auto& g = c.add(Kind::Label, px, py); g.name = pins[i]; c.connect({ uid, (int) i }, { g.uid, 0 }); }
             else if (! pins[i].empty()) nets[pins[i]].push_back({ uid, (int) i });
         }
         return *c.find(uid);
@@ -166,6 +171,120 @@ Circuit mosBoost() {
     B b("MOSFET clean boost", "A single 2N7000 with adjustable source degeneration. High input impedance and a soft, asymmetric overload.");
     b.V(9, 1, 2, 4, "9V"); b.C(100e-6, 6, 4, 1, "9V", "0"); b.in(0, 20, "in"); b.C(10e-9, 3, 20, 0, "in", "g"); b.R(10e6, 9, 14, 0, "g", "d"); b.R(10e6, 9, 22, 1, "g", "0"); b.put(Kind::Mosfet, "", "2N7000", 14, 20, 0, { "d", "g", "s" }); b.R(4.7e3, 16, 8, 1, "9V", "d"); b.R(220, 16, 24, 1, "s", "s2"); b.pot("Gain", 5e3, .8, "Reverse audio", 16, 35, 3, "0", "0", "s2"); b.C(10e-6, 20, 18, 0, "d", "v"); b.pot("Volume", 100e3, .7, "Audio", 26, 24, 3, "0", "out", "v"); b.out(32, 22, "out", 2); return b.done();
 }
+// ---------------------------------------------------------------- pedals with labelled supply nets
+struct Pedal : B {
+    Pedal(const char* n, const char* notes, bool half = true) : B(n, notes) {
+        labels = { "9V", "VB" }; V(9, 1, 2, 5, "9V");
+        if (half) { R(10e3, 8, 2, 1, "9V", "VB"); R(10e3, 14, 2, 1, "VB", "0"); C(100e-6, 18, 2, 1, "VB", "0"); }
+    }
+    void amp(const char* m, int x, int y, const std::string& p, const std::string& n, const std::string& o) { op(m, x, y, p, n, o, "9V"); }
+    // AC-coupled unity-gain input buffer: "in" to net o
+    void buffer(const char* m, const std::string& o) { in(0, 20, "in"); C(100e-9, 2, 20, 0, "in", "bi"); R(1e6, 7, 21, 1, "bi", "VB"); amp(m, 10, 19, "bi", o, o); }
+    // Two-pole Sallen-Key low-pass, Butterworth
+    void lowpass(int x, const std::string& a, const std::string& o, double hz) { const double r = 10e3; auto two = [](double v) { const double m = std::pow(10, std::floor(std::log10(v)) - 1); return std::round(v / m) * m; }; const double c1 = two(1 / (2 * 3.14159265 * hz * r) * .7071); const std::string p = o + "p", q = o + "q"; R(r, x, 20, 0, a, p); R(r, x + 5, 20, 0, p, q); C(c1, x + 9, 22, 1, q, "VB"); C(2 * c1, x + 6, 12, 0, p, o); amp("TL072", x + 11, 19, q, o, o); }
+    // Relaxation LFO: triangle on net t around VB. swing = share of the op-amp swing used
+    void lfo(int x, int y, const std::string& t, const char* knob, double cap, double rmin, double rpot, double pos, double rlow) { const std::string o = t + "o", q = t + "q", w = t + "w"; C(cap, x, y + 1, 1, t, "0"); amp("TL072", x + 3, y, q, t, o); R(120e3, x + 3, y + 7, 0, q, o); R(rlow, x + 1, y + 8, 1, q, "VB"); pot(knob, rpot, pos, "Reverse audio", x + 2, y - 7, 0, "", t, w); R(rmin, x + 7, y - 5, 0, w, o); }
+    void level(int x, const std::string& a, double ref, double r = 100e3, const char* n = "Level", double pos = .7) { C(1e-6, x, 19, 0, a, "lv"); pot(n, r, pos, "Audio", x + 6, 25, 3, "0", "out", "lv"); out(x + 11, 23, "out", ref); }
+};
+Circuit klon() {
+    Pedal b("Transparent overdrive (Klon-style)", "Hard-clipping germanium diodes on one path, clean signal mixed back in on the other, then an active treble shelf on an 18 V supply. A simplified Klon Centaur: the original's ganged gain pot is split here into Gain and Clean.");
+    b.labels.push_back("18V"); b.V(18, 10, 2, 9, "18V");
+    b.buffer("TL072", "a"); b.C(100e-9, 16, 19, 0, "a", "c"); b.R(470e3, 21, 21, 1, "c", "VB"); b.amp("TL072", 24, 20, "c", "n", "o"); b.R(422e3, 24, 12, 0, "n", "o"); b.C(47e-12, 24, 9, 0, "n", "o"); b.R(2e3, 23, 25, 1, "n", "g1"); b.C(82e-9, 23, 30, 1, "g1", "g2"); b.pot("Gain", 100e3, .5, "Reverse audio", 23, 39, 3, "", "VB", "g2");
+    b.C(1e-6, 30, 20, 0, "o", "d0"); b.R(1e3, 35, 20, 0, "d0", "d"); b.D("1N34A germanium", 41, 22, 1, "d", "VB"); b.put(Kind::Diode, "", "1N34A germanium", 44, 26, 3, { "VB", "d" }); b.C(1e-6, 46, 20, 0, "d", "e"); b.R(15e3, 51, 20, 0, "e", "s");
+    b.C(68e-9, 16, 34, 0, "a", "k1"); b.pot("Clean", 100e3, .5, "Reverse audio", 34, 34, 0, "", "k2", "k1"); b.R(22e3, 45, 34, 0, "k2", "s");
+    b.op("TL072", 58, 21, "VB", "s", "m", "18V"); b.R(47e3, 58, 14, 0, "s", "m"); b.C(820e-12, 58, 11, 0, "s", "m");
+    b.R(100e3, 64, 21, 0, "m", "t"); b.C(3.9e-9, 64, 26, 0, "m", "t1"); b.pot("Treble", 50e3, .45, "Reverse audio", 69, 28, 0, "", "t", "t1"); b.op("TL072", 74, 22, "VB", "t", "q", "18V"); b.R(100e3, 74, 14, 0, "t", "q"); b.C(100e-12, 74, 11, 0, "t", "q"); b.R(560, 79, 22, 0, "q", "q1"); b.level(84, "q1", 1.5, 10e3); return b.done();
+}
+Circuit bluesbreaker() {
+    Pedal b("Low-gain blues drive (Bluesbreaker-style)", "Two op-amp stages with diode pairs and a series resistor in the second feedback loop, so the clipping stays soft and follows the pick. In the style of the Marshall Bluesbreaker.");
+    b.in(0, 20, "in"); b.C(10e-9, 2, 20, 0, "in", "a"); b.R(1e6, 7, 21, 1, "a", "VB"); b.amp("TL072", 11, 19, "a", "n", "o"); b.pot("Drive", 100e3, .6, "Audio", 11, 11, 0, "n", "o", "o"); b.R(3.3e3, 9, 25, 1, "n", "g"); b.C(100e-9, 9, 30, 1, "g", "VB"); b.R(10e3, 18, 19, 0, "o", "m");
+    b.amp("TL072", 25, 20, "VB", "m", "p"); b.R(220e3, 25, 13, 0, "m", "p"); b.C(47e-12, 25, 10, 0, "m", "p"); b.R(6.8e3, 23, 6, 0, "m", "x"); b.D("1N914", 28, 6, 0, "x", "y"); b.D("1N914", 33, 6, 0, "y", "p"); b.D("1N914", 32, 2, 2, "z", "x"); b.D("1N914", 37, 2, 2, "p", "z");
+    b.R(1e3, 40, 20, 0, "p", "t"); b.pot("Tone", 25e3, .6, "Reverse audio", 46, 27, 3, "", "t2", "t"); b.C(47e-9, 50, 27, 1, "t2", "VB"); b.level(54, "t", 1.2); return b.done();
+}
+Circuit ds1() {
+    Pedal b("Orange distortion (DS-1-style)", "Transistor booster into an op-amp gain stage and hard-clipping silicon diodes, with the blended low-pass and high-pass tone control. In the style of the Boss DS-1.");
+    b.in(-22, 20, "in"); b.C(47e-9, -20, 20, 0, "in", "b0"); b.R(470e3, -15, 14, 1, "VB", "b0"); b.Q("2N5088", -13, 20, "9V", "b0", "e0"); b.R(10e3, -11, 24, 1, "e0", "0"); b.C(47e-9, -8, 22, 0, "e0", "bs"); b.R(10e3, -2, 20, 0, "bs", "b"); b.R(470e3, 8, 13, 0, "b", "c"); b.R(100e3, 7, 22, 1, "b", "0"); b.Q("2N5088", 12, 20, "c", "b", "e"); b.R(10e3, 14, 8, 1, "9V", "c"); b.R(22, 14, 24, 1, "e", "0"); b.C(250e-12, 8, 10, 0, "b", "c");
+    b.C(68e-9, 18, 18, 0, "c", "p"); b.R(100e3, 23, 20, 1, "p", "VB"); b.amp("JRC4558", 27, 17, "p", "n", "o"); b.pot("Distortion", 100e3, .5, "Audio", 27, 9, 0, "n", "o", "o"); b.C(100e-12, 27, 6, 0, "n", "o"); b.R(4.7e3, 25, 24, 1, "n", "g"); b.C(470e-9, 25, 29, 1, "g", "VB");
+    b.C(470e-9, 33, 17, 0, "o", "d0"); b.R(2.2e3, 38, 17, 0, "d0", "d"); b.D("1N4148", 44, 19, 1, "d", "0"); b.put(Kind::Diode, "", "1N4148", 47, 23, 3, { "0", "d" }); b.C(10e-9, 50, 19, 1, "d", "0");
+    b.R(6.8e3, 53, 17, 0, "d", "l"); b.C(100e-9, 58, 19, 1, "l", "0"); b.C(22e-9, 53, 11, 0, "d", "h"); b.R(6.8e3, 64, 5, 1, "h", "0"); b.pot("Tone", 20e3, .5, "Linear", 62, 19, 3, "l", "w", "h"); b.level(67, "w", .5); return b.done();
+}
+Circuit dyna() {
+    Pedal b("Studio compressor (Dyna Comp-style)", "A CA3080 transconductance amp sets the gain. A phase splitter and two transistors rectify the output and discharge a capacitor, which starves the amp's bias current on loud notes. In the style of the MXR Dyna Comp.");
+    b.in(0, 20, "in"); b.C(100e-9, 2, 20, 0, "in", "b"); b.R(470e3, 7, 14, 1, "VB", "b"); b.Q("2N3904", 9, 20, "9V", "b", "e"); b.R(10e3, 11, 24, 1, "e", "0"); b.C(100e-9, 13, 22, 0, "e", "x"); b.R(6.8e3, 18, 22, 0, "x", "ip"); b.R(1e3, 23, 24, 1, "ip", "VB"); b.R(1e3, 24, 15, 1, "VB", "im");
+    b.put(Kind::Ota, "", "CA3080", 28, 20, 0, { "ip", "im", "ot", "ib", "0" }); b.R(470e3, 34, 14, 1, "VB", "ot"); b.C(100e-12, 37, 14, 1, "VB", "ot"); b.Q("2N3904", 40, 20, "9V", "ot", "f"); b.R(10e3, 42, 24, 1, "f", "0");
+    b.C(1e-6, 46, 26, 0, "f", "s0"); b.R(1e6, 51, 20, 1, "9V", "s0"); b.R(330e3, 51, 28, 1, "s0", "0"); b.Q("2N3904", 53, 26, "sc", "s0", "se"); b.R(10e3, 55, 16, 1, "9V", "sc"); b.R(10e3, 55, 30, 1, "se", "0"); b.C(10e-9, 58, 24, 0, "sc", "r1"); b.C(10e-9, 58, 34, 0, "se", "r2"); b.R(1e6, 63, 26, 1, "r1", "0"); b.R(1e6, 63, 36, 1, "r2", "0");
+    b.Q("2N3904", 66, 24, "cv", "r1", "0"); b.Q("2N3904", 66, 34, "cv", "r2", "0"); b.R(150e3, 72, 14, 1, "9V", "cv"); b.C(10e-6, 72, 24, 1, "cv", "0"); b.Q("2N3904", 76, 20, "9V", "cv", "cf"); b.pot("Sensitivity", 500e3, .5, "Reverse audio", 80, 40, 2, "sg", "cf", ""); b.R(27e3, 74, 44, 2, "sg", "ib"); b.level(82, "f", 1, 50e3, "Level", 1); return b.done();
+}
+Circuit eq5() {
+    Pedal b("Five-band graphic EQ", "Each slider connects a tuned circuit to the input or the feedback side of one op-amp, for about 12 dB of boost or cut. The inductors are op-amp gyrators, as in most graphic EQ pedals.");
+    b.buffer("TL072", "a"); b.R(3.3e3, 17, 22, 0, "a", "p"); b.amp("TL072", 24, 21, "p", "n", "o"); b.R(3.3e3, 24, 14, 0, "n", "o");
+    const struct { const char* n; double cs, cg; } band[] = { { "100 Hz", 1e-6, 33e-9 }, { "250 Hz", 390e-9, 12e-9 }, { "630 Hz", 150e-9, 5.1e-9 }, { "1.6 kHz", 56e-9, 2.2e-9 }, { "4 kHz", 22e-9, 820e-12 } };
+    for (int k = 0; k < 5; ++k) { const int x = 6 + 15 * k; const std::string t = std::to_string(k); b.pot(band[k].n, 50e3, k == 1 ? .4 : k == 3 ? .65 : .5, "Linear", x, 32, 0, "p", "w" + t, "n"); b.C(band[k].cs, x + 2, 36, 1, "w" + t, "l" + t); b.R(820, x + 3, 41, 0, "l" + t, "o" + t); b.C(band[k].cg, x + 2, 43, 1, "l" + t, "g" + t); b.R(100e3, x + 2, 50, 1, "g" + t, "VB"); b.amp("TL072", x + 5, 47, "g" + t, "o" + t, "o" + t); }
+    b.level(34, "o", 1, 100e3, "Level", 1); return b.done();
+}
+Circuit wah() {
+    Pedal b("Inductor wah (Cry Baby-style)", "A 500 mH inductor and a capacitor whose effective size is multiplied by the pedal position. Automate the Wah control or map it to an expression pedal. In the style of the Dunlop Cry Baby.", false);
+    b.in(0, 20, "in"); b.R(68e3, 2, 20, 0, "in", "i1"); b.C(10e-9, 7, 20, 0, "i1", "b"); b.Q("2N5088", 14, 20, "c", "b", "e"); b.R(22e3, 16, 8, 1, "9V", "c"); b.R(390, 16, 24, 1, "e", "0"); b.R(1.5e3, 12, 26, 1, "b", "l"); b.put(Kind::Inductor, "", "", 12, 32, 1, { "l", "n" }, { { "value", .5 }, { "dcr", 25 } }); b.R(33e3, 8, 32, 1, "l", "n");
+    b.R(470e3, 20, 34, 1, "c", "n"); b.R(82e3, 5, 38, 1, "n", "0"); b.C(4.7e-6, 12, 38, 1, "n", "0"); b.C(220e-9, 22, 18, 0, "c", "t"); b.pot("Wah", 100e3, .5, "Linear", 28, 24, 3, "t", "w", "0"); b.C(220e-9, 32, 22, 0, "w", "b2"); b.R(470e3, 37, 14, 1, "c", "b2"); b.Q("2N5088", 40, 22, "9V", "b2", "e2"); b.R(10e3, 42, 26, 1, "e2", "0"); b.C(10e-9, 30, 33, 2, "e2", "l"); b.level(46, "t", .6, 100e3, "Level", 1); return b.done();
+}
+Circuit phaser() {
+    Pedal b("Four-stage phaser (Phase 90-style)", "Four all-pass stages whose resistors are matched JFETs, swept together by an op-amp LFO. The Bias trim centres the sweep; readjust it if you swap the JFETs. In the style of the MXR Phase 90.");
+    b.buffer("TL072", "s0"); for (int k = 0; k < 4; ++k) { const int x = 18 + 17 * k; const std::string a = "s" + std::to_string(k), o = "s" + std::to_string(k + 1), n = "n" + std::to_string(k), p = "p" + std::to_string(k); b.R(10e3, x, 18, 0, a, n); b.C(47e-9, x, 22, 0, a, p); b.R(24e3, x + 4, 24, 1, p, "VB"); b.put(Kind::Jfet, "", "2N5952", x + 6, 26, 0, { p, "gt", "VB" }); b.amp("TL072", x + 9, 19, p, n, o); b.R(10e3, x + 8, 12, 0, n, o); }
+    b.R(100e3, 88, 19, 0, "s4", "m"); b.R(100e3, 88, 6, 0, "s0", "m"); b.amp("TL072", 95, 20, "VB", "m", "o"); b.R(100e3, 95, 13, 0, "m", "o"); b.lfo(10, 42, "tri", "Rate", 10e-6, 22e3, 500e3, .35, 22e3);
+    b.R(1e6, 26, 36, 0, "tri", "gt"); b.pot("Bias trim", 2e6, .5, "Linear", 34, 42, 3, "0", "gt", ""); b.level(101, "o", 1, 100e3, "Level", 1); return b.done();
+}
+Circuit chorus() {
+    Pedal b("Analog chorus (CE-2-style)", "An MN3007 bucket-brigade line around 5 ms, its clock swept by a triangle LFO, mixed with the dry signal. Turn Blend fully up for pitch vibrato. In the style of the Boss CE-2.");
+    b.buffer("TL072", "a"); b.lowpass(16, "a", "f", 9000); b.put(Kind::Bbd, "", "MN3007 (1024 stages)", 34, 20, 0, { "f", "bo", "cv" }, { { "clk", 100e3 }, { "vref", 4.5 }, { "sens", .55 } }); b.lowpass(43, "bo", "w", 8000);
+    b.pot("Blend", 50e3, .5, "Linear", 62, 17, 0, "a", "m", "w"); b.R(1e6, 66, 23, 1, "m", "VB"); b.amp("TL072", 69, 20, "m", "o", "o"); b.lfo(8, 38, "tri", "Rate", 4.7e-6, 15e3, 500e3, .45, 39e3); b.amp("TL072", 24, 34, "tri", "tb", "tb"); b.pot("Depth", 100e3, .5, "Linear", 33, 38, 3, "VB", "cv", "tb"); b.level(75, "o", 1, 100e3, "Level", 1); return b.done();
+}
+Circuit flanger() {
+    Pedal b("Analog flanger", "A bucket-brigade line swept between about 0.5 and 10 ms, with regeneration from the output back to the input. Regeneration near the top rings at the comb frequencies.");
+    b.buffer("TL072", "a"); b.R(22e3, 17, 20, 0, "a", "x"); b.amp("TL072", 24, 21, "VB", "x", "s"); b.R(22e3, 24, 14, 0, "x", "s"); b.lowpass(31, "s", "f", 12000); b.put(Kind::Bbd, "", "MN3007 (1024 stages)", 49, 20, 0, { "f", "bo", "cv" }, { { "clk", 230e3 }, { "vref", 4.5 }, { "sens", 1.3 } }); b.lowpass(58, "bo", "w", 11000);
+    b.pot("Regeneration", 50e3, .55, "Linear", 60, 34, 3, "VB", "rg", "w"); b.R(27e3, 40, 32, 2, "rg", "x"); b.R(22e3, 76, 19, 0, "w", "m"); b.R(22e3, 76, 8, 0, "s", "m"); b.amp("TL072", 83, 20, "VB", "m", "o"); b.R(22e3, 83, 13, 0, "m", "o");
+    b.lfo(8, 40, "tri", "Rate", 10e-6, 22e3, 1e6, .35, 68e3); b.amp("TL072", 24, 36, "tri", "tb", "tb"); b.pot("Depth", 100e3, .8, "Linear", 33, 40, 3, "VB", "dw", "tb"); b.R(47e3, 40, 42, 0, "dw", "cv"); b.pot("Manual", 100e3, .5, "Linear", 40, 54, 3, "0", "mv", "9V"); b.R(100e3, 45, 48, 0, "mv", "cv"); b.level(89, "o", 1, 100e3, "Level", 1); return b.done();
+}
+Circuit tremolo() {
+    Pedal b("Optical tremolo", "A lamp-and-photocell tremolo: the LFO drives an LED, the photocell pulls the signal down as it brightens. The cell's slow fade gives the pulse its shape.");
+    b.buffer("TL072", "a"); b.R(10e3, 17, 20, 0, "a", "x"); b.pot("Depth", 50e3, .75, "Reverse audio", 25, 28, 3, "", "dx", "x"); b.put(Kind::Opto, "", "Fast vactrol", 24, 36, 2, { "la", "0", "VB", "dx" }); b.amp("TL072", 31, 19, "x", "n", "o"); b.R(22e3, 31, 12, 0, "n", "o"); b.R(22e3, 29, 23, 1, "n", "VB");
+    b.lfo(34, 42, "tri", "Rate", 680e-9, 33e3, 500e3, .5, 240e3); b.amp("TL072", 50, 38, "tri", "tb", "tb"); b.R(1e3, 56, 46, 1, "tb", "ld"); b.D("1N914", 56, 52, 2, "ld", "lc"); b.D("1N914", 50, 52, 2, "lc", "lf"); b.D("1N914", 44, 52, 2, "lf", "la"); b.level(37, "o", 1, 100e3, "Level", 1); return b.done();
+}
+Circuit echo() {
+    Pedal b("Digital echo (PT2399)", "The chip behind most do-it-yourself delay pedals. A single resistor on its timing pin sets the delay from about 40 ms to 600 ms. The filters around it keep the repeats dark and the clock out.");
+    b.buffer("TL072", "a"); b.R(22e3, 17, 20, 0, "a", "x"); b.amp("TL072", 24, 21, "VB", "x", "s"); b.R(22e3, 24, 14, 0, "x", "s"); b.C(1e-9, 24, 11, 0, "x", "s"); b.lowpass(31, "s", "f", 5000); b.put(Kind::EchoChip, "", "PT2399", 49, 20, 0, { "f", "eo", "tm" }); b.R(1e3, 52, 24, 1, "tm", "t2"); b.pot("Time", 50e3, .55, "Linear", 52, 33, 3, "0", "t2", ""); b.lowpass(58, "eo", "w", 4000);
+    b.pot("Repeats", 50e3, .45, "Linear", 72, 34, 3, "VB", "rg", "w"); b.R(24e3, 40, 32, 2, "rg", "x"); b.pot("Mix", 50e3, .5, "Linear", 77, 30, 3, "VB", "mw", "w"); b.R(22e3, 80, 19, 0, "mw", "m"); b.R(22e3, 80, 8, 0, "s", "m"); b.amp("TL072", 87, 20, "VB", "m", "o"); b.R(22e3, 87, 13, 0, "m", "o"); b.level(93, "o", 1, 100e3, "Level", 1); return b.done();
+}
+Circuit bbdDelay() {
+    Pedal b("Analog delay (bucket-brigade)", "An MN3005 with 4096 stages, 20 to 300 ms. Long settings slow the clock, so the repeats lose treble and grow grainy exactly as the hardware does. In the style of the Boss DM-2 and Memory Man.");
+    b.buffer("TL072", "a"); b.R(22e3, 17, 20, 0, "a", "x"); b.amp("TL072", 24, 21, "VB", "x", "s"); b.R(22e3, 24, 14, 0, "x", "s"); b.lowpass(31, "s", "f", 2800); b.put(Kind::Bbd, "", "MN3005 (4096 stages)", 49, 20, 0, { "f", "bo", "cv" }, { { "clk", 26.5e3 }, { "vref", 4.5 }, { "sens", -.44 } }); b.pot("Time", 100e3, .85, "Linear", 52, 32, 3, "0", "cv", "9V"); b.lowpass(58, "bo", "w", 2800);
+    b.pot("Repeats", 50e3, .45, "Linear", 72, 34, 3, "VB", "rg", "w"); b.R(24e3, 40, 32, 2, "rg", "x"); b.pot("Mix", 50e3, .5, "Linear", 77, 30, 3, "VB", "mw", "w"); b.R(22e3, 80, 19, 0, "mw", "m"); b.R(22e3, 80, 8, 0, "s", "m"); b.amp("TL072", 87, 20, "VB", "m", "o"); b.R(22e3, 87, 13, 0, "m", "o"); b.level(93, "o", 1, 100e3, "Level", 1); return b.done();
+}
+Circuit reverb() {
+    Pedal b("Chip reverb (three PT2399s)", "Three short digital delays of different lengths feed one another, as in the small reverb modules used in pedals. Decay sets how much returns to the start. A compact room, denser at higher Decay.");
+    b.labels.push_back("DRY"); b.labels.push_back("FB"); b.buffer("TL072", "DRY"); const double rt[] = { 390, 1500, 3000 };
+    for (int k = 0; k < 3; ++k) { const int x = 22 + 30 * k; const std::string t = std::to_string(k), n = "n" + t, s = "s" + t, o = "o" + t; b.R(k ? 47e3 : 22e3, x, 14, 0, "DRY", n); b.R(33e3, x, 26, 0, "FB", n); if (k) b.R(33e3, x - 6, 20, 0, "o" + std::to_string(k - 1), n); b.amp("TL072", x + 7, 21, "VB", n, s); b.R(22e3, x + 7, 14, 0, n, s); b.C(1.5e-9, x + 7, 11, 0, n, s); b.put(Kind::EchoChip, "", "PT2399", x + 13, 21, 0, { s, o, "t" + t }); b.R(rt[k], x + 16, 25, 1, "t" + t, "0"); b.R(k == 2 ? 27e3 : 56e3, x + 12, 36, 0, o, "fs"); b.R(47e3, x + 17, 42, 0, o, "ws"); }
+    b.amp("TL072", 40, 48, "VB", "fs", "fo"); b.R(22e3, 40, 41, 0, "fs", "fo"); b.C(2.2e-9, 40, 38, 0, "fs", "fo"); b.pot("Decay", 10e3, .6, "Linear", 48, 53, 3, "VB", "FB", "fo");
+    b.amp("TL072", 104, 45, "VB", "ws", "wo"); b.R(47e3, 104, 38, 0, "ws", "wo"); b.C(680e-12, 104, 35, 0, "ws", "wo"); b.pot("Mix", 50e3, .4, "Linear", 110, 34, 3, "DRY", "mw", "wo"); b.R(1e6, 114, 30, 1, "mw", "VB"); b.amp("TL072", 117, 25, "mw", "o", "o"); b.level(123, "o", 1, 100e3, "Level", 1); return b.done();
+}
+Circuit octaveUp() {
+    Pedal b("Octave-up fuzz (Octavia-style)", "The note and its mirror image pass through two germanium diodes, folding the wave so its pitch doubles. Clearest above the 12th fret with the neck pickup.");
+    b.in(0, 20, "in"); b.C(47e-9, 2, 20, 0, "in", "a"); b.R(1e6, 7, 21, 1, "a", "VB"); b.amp("TL072", 11, 19, "a", "n", "p"); b.pot("Fuzz", 500e3, .6, "Audio", 11, 11, 0, "n", "p", "p"); b.R(4.7e3, 9, 25, 1, "n", "g"); b.C(220e-9, 9, 30, 1, "g", "VB");
+    b.R(10e3, 18, 24, 0, "p", "m"); b.amp("TL072", 25, 25, "VB", "m", "q"); b.R(10e3, 25, 32, 0, "m", "q"); b.D("1N34A germanium", 32, 18, 0, "p", "r"); b.D("1N34A germanium", 32, 25, 0, "q", "r"); b.R(22e3, 38, 23, 1, "r", "VB"); b.C(220e-9, 40, 19, 0, "r", "u"); b.R(1e6, 45, 21, 1, "u", "VB"); b.amp("TL072", 48, 18, "u", "un", "o"); b.R(47e3, 48, 11, 0, "un", "o"); b.R(22e3, 46, 25, 1, "un", "VB"); b.level(54, "o", 1.5); return b.done();
+}
+Circuit subOctave() {
+    Pedal b("Sub-octave fuzz (Blue Box-style)", "A high-gain stage squares the note, a CD4013 flip-flop halves its frequency, and Blend mixes the two. Change the divider to divide by 4 for two octaves down. Tracks single notes, as the original does.");
+    b.buffer("TL072", "a"); b.C(100e-9, 16, 19, 0, "a", "p"); b.R(1e6, 21, 21, 1, "p", "VB"); b.amp("TL072", 24, 18, "p", "n", "f"); b.R(1e6, 24, 11, 0, "n", "f"); b.C(100e-12, 24, 8, 0, "n", "f"); b.R(2.2e3, 22, 25, 1, "n", "g"); b.C(470e-9, 22, 30, 1, "g", "VB"); b.R(10e3, 31, 18, 0, "f", "h"); b.C(47e-9, 36, 20, 1, "h", "VB"); b.R(1e6, 32, 29, 0, "sq", "sp"); b.R(47e3, 34, 23, 1, "h", "sp"); b.amp("TL072", 39, 28, "sp", "VB", "sq");
+    b.put(Kind::Divider, "", "CD4013 divide by 2", 46, 28, 0, { "sq", "dv" }); b.C(1e-6, 53, 28, 0, "dv", "d1"); b.R(47e3, 58, 28, 0, "d1", "d2"); b.C(10e-9, 63, 30, 1, "d2", "0"); b.R(22e3, 60, 36, 1, "d2", "0"); b.C(1e-6, 41, 12, 0, "f", "f1"); b.R(47e3, 46, 12, 0, "f1", "f2"); b.R(22e3, 52, 14, 1, "f2", "0"); b.pot("Blend", 100e3, .6, "Linear", 66, 18, 3, "f2", "bw", "d2"); b.level(71, "bw", 1); return b.done();
+}
+Circuit gate() {
+    Pedal b("Optical noise gate", "The amplified signal charges a capacitor that lights an LED; the photocell beside it carries the audio. When the string dies the light goes out and the path opens. An original design.");
+    b.buffer("TL072", "a"); b.put(Kind::Opto, "", "Fast vactrol", 24, 18, 0, { "led", "0", "x", "a" }); b.R(100e3, 32, 20, 1, "x", "VB"); b.amp("TL072", 35, 18, "x", "o", "o");
+    b.C(100e-9, 14, 34, 0, "a", "k"); b.R(470e3, 19, 36, 1, "k", "VB"); b.amp("TL072", 23, 33, "k", "n", "s"); b.R(1e6, 23, 41, 0, "n", "s"); b.R(470, 20, 44, 1, "n", "g"); b.pot("Threshold", 10e3, .5, "Reverse audio", 20, 54, 3, "g1", "g", "g"); b.C(10e-6, 24, 54, 1, "g1", "VB"); b.C(1e-6, 30, 33, 0, "s", "r"); b.put(Kind::Diode, "", "1N34A germanium", 36, 38, 3, { "0", "r" }); b.D("1N34A germanium", 37, 33, 0, "r", "cv"); b.C(470e-9, 43, 35, 1, "cv", "0"); b.pot("Release", 1e6, .4, "Audio", 47, 39, 3, "0", "cv", ""); b.Q("2N5088", 52, 33, "9V", "cv", "le"); b.R(1e3, 54, 37, 1, "le", "led"); b.level(41, "o", 1, 100e3, "Level", 1); return b.done();
+}
+Circuit bufferPedal() {
+    Pedal b("Line buffer", "One op-amp follower: 1 megohm in, about 100 ohms out. Put it first in the chain to stop long cables and low-impedance pedals from dulling the guitar.");
+    b.buffer("TL072", "o"); b.C(10e-6, 16, 19, 0, "o", "o1"); b.R(100, 21, 19, 0, "o1", "out"); b.R(100e3, 27, 21, 1, "out", "0"); b.out(30, 19, "out", 1); return b.done();
+}
 } // namespace
 
 const std::vector<LibraryEntry>& library() {
@@ -174,7 +293,12 @@ const std::vector<LibraryEntry>& library() {
         { "Preamps", "British 2203-style preamp", marshall }, { "Preamps", "American blackface-style clean preamp", blackface }, { "Preamps", "American high-gain lead preamp", slo }, { "Preamps", "British top-boost-style preamp", topboost },
         { "Power amps", "British 50 W power amp (2x EL34)", plexi50 }, { "Power amps", "American 100 W power amp (4x 6L6)", rect100 }, { "Power amps", "American 22 W power amp (2x 6V6)", deluxe22 }, { "Power amps", "British class A-style power amp (4x EL84)", ac30 },
         { "Complete amps", "Single-ended 5 W amp (6V6)", [] { return champ(false); } }, { "Complete amps", "Single-ended 5 W amp with 5Y3 mains supply", [] { return champ(true); } },
-        { "Pedals", "Green overdrive (808-style)", screamer }, { "Pedals", "Black distortion (RAT-style)", rat }, { "Pedals", "Two-transistor fuzz (Fuzz Face-style)", fuzz }, { "Pedals", "Four-transistor sustain fuzz (Big Muff-style)", muff }, { "Pedals", "Germanium treble booster (Rangemaster-style)", ranger }, { "Pedals", "Yellow distortion (MXR-style)", distPlus }, { "Pedals", "MOSFET clean boost", mosBoost } };
+        { "Pedals: drive and fuzz", "Green overdrive (808-style)", screamer }, { "Pedals: drive and fuzz", "Transparent overdrive (Klon-style)", klon }, { "Pedals: drive and fuzz", "Low-gain blues drive (Bluesbreaker-style)", bluesbreaker }, { "Pedals: drive and fuzz", "Orange distortion (DS-1-style)", ds1 }, { "Pedals: drive and fuzz", "Black distortion (RAT-style)", rat }, { "Pedals: drive and fuzz", "Yellow distortion (MXR-style)", distPlus }, { "Pedals: drive and fuzz", "Two-transistor fuzz (Fuzz Face-style)", fuzz }, { "Pedals: drive and fuzz", "Four-transistor sustain fuzz (Big Muff-style)", muff },
+        { "Pedals: boost and utility", "Germanium treble booster (Rangemaster-style)", ranger }, { "Pedals: boost and utility", "MOSFET clean boost", mosBoost }, { "Pedals: boost and utility", "Line buffer", bufferPedal }, { "Pedals: boost and utility", "Studio compressor (Dyna Comp-style)", dyna }, { "Pedals: boost and utility", "Optical noise gate", gate },
+        { "Pedals: filter", "Five-band graphic EQ", eq5 }, { "Pedals: filter", "Inductor wah (Cry Baby-style)", wah },
+        { "Pedals: modulation", "Four-stage phaser (Phase 90-style)", phaser }, { "Pedals: modulation", "Analog flanger", flanger }, { "Pedals: modulation", "Analog chorus (CE-2-style)", chorus }, { "Pedals: modulation", "Optical tremolo", tremolo },
+        { "Pedals: delay and reverb", "Analog delay (bucket-brigade)", bbdDelay }, { "Pedals: delay and reverb", "Digital echo (PT2399)", echo }, { "Pedals: delay and reverb", "Chip reverb (three PT2399s)", reverb },
+        { "Pedals: octave", "Octave-up fuzz (Octavia-style)", octaveUp }, { "Pedals: octave", "Sub-octave fuzz (Blue Box-style)", subOctave } };
     return l;
 }
 } // namespace gcl

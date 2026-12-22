@@ -13,7 +13,7 @@ public:
     void zoomToFit(); void beginPlacing(gcl::Kind, const std::string& model);
     std::set<int> selection; std::function<void()> onSelection;
     void rotateSelection(); void deleteSelection(); void copySelection(); void paste(); void selectAll(); void duplicate();
-    void insertCircuit(const gcl::Circuit&);
+    void insertCircuit(const gcl::Circuit&, bool joinLabels = false);
     void paint(juce::Graphics&) override; void resized() override;
     void mouseDown(const juce::MouseEvent&) override; void mouseDrag(const juce::MouseEvent&) override; void mouseUp(const juce::MouseEvent&) override; void mouseMove(const juce::MouseEvent&) override; void mouseExit(const juce::MouseEvent&) override;
     void mouseDoubleClick(const juce::MouseEvent&) override; void mouseWheelMove(const juce::MouseEvent&, const juce::MouseWheelDetails&) override; void mouseMagnify(const juce::MouseEvent&, float) override;

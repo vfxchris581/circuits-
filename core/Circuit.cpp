@@ -58,6 +58,13 @@ static std::vector<KindInfo> makeKinds() {
     set(Kind::Speaker,  { "speaker", "Speaker load", "SPK", { { "+", 0, 0 }, { "-", 0, 4 } },
         { { "z", "Nominal impedance", "ohm", 2, 32, 16 }, { "fs", "Resonance", "Hz", 30, 200, 85 },
           { "peak", "Resonance peak (x nominal)", "", 1, 12, 5 }, { "q", "Mechanical Q", "", 0.5, 12, 3.5 }, { "le", "Voice coil inductance", "H", 1e-5, 0.01, 0.0011 } }, "" });
+    set(Kind::Label,    { "label", "Net label", "NET", { { "net", 0, 0 } }, {}, "" });
+    set(Kind::Ota,      { "ota", "Transconductance amp", "U", { { "in+", 0, 1 }, { "in-", 0, -1 }, { "out", 4, 0 }, { "Iabc", 3, 2 }, { "V-", 1, 2 } }, {}, "CA3080" });
+    set(Kind::Opto,     { "opto", "Optocoupler (LED + photocell)", "OC", { { "A", 0, -1 }, { "K", 0, 1 }, { "1", 4, -1 }, { "2", 4, 1 } }, {}, "Medium vactrol" });
+    set(Kind::Bbd,      { "bbd", "Bucket-brigade delay", "U", { { "in", 0, 0 }, { "out", 6, 0 }, { "clock CV", 3, 2 } },
+        { { "clk", "Clock rate at the reference CV", "Hz", 2e3, 2e6, 100e3 }, { "vref", "Reference CV", "V", -20, 20, 4.5 }, { "sens", "Clock sensitivity", "oct/V", -5, 5, 0.5 } }, "MN3007 (1024 stages)" });
+    set(Kind::EchoChip, { "echochip", "Digital echo chip", "U", { { "in", 0, 0 }, { "out", 6, 0 }, { "time", 3, 2 } }, {}, "PT2399" });
+    set(Kind::Divider,  { "divider", "Flip-flop octave divider", "U", { { "in", 0, 0 }, { "out", 6, 0 } }, { { "vdd", "Logic supply", "V", 1, 18, 9 } }, "CD4013 divide by 2" });
     return k;
 }
 const KindInfo& info(Kind k) { static const auto all = makeKinds(); return all[(size_t) k]; }
@@ -101,12 +108,15 @@ void Circuit::connect(PinRef a, PinRef b) {
     for (auto& w : wires) if ((w.a == a && w.b == b) || (w.a == b && w.b == a)) return;
     wires.push_back({ a, b });
 }
-void Circuit::merge(const Circuit& o, int dx, int dy) {
+void Circuit::merge(const Circuit& o, int dx, int dy, bool joinLabels) {
     std::map<int, int> id;
+    // Labels connect by name. Two different circuits must not be joined by accident, so clashing labels are renamed as a group.
+    std::map<std::string, std::string> label; for (auto& p : o.parts) if (p.kind == Kind::Label && ! label.count(p.name)) { std::string t = p.name; for (int k = 2; ! joinLabels && findName(t); ++k) t = p.name + "." + std::to_string(k); label[p.name] = t; }
     for (auto& p : o.parts) {
         auto& n = add(p.kind, p.x + dx, p.y + dy, p.rot, p.model);
         n.params = p.params;
         if (std::count_if(parts.begin(), parts.end(), [&](auto& q) { return q.name == p.name; }) == 0) n.name = p.name;
+        if (p.kind == Kind::Label) n.name = label[p.name];
         id[p.uid] = n.uid;
     }
     for (auto& w : o.wires) connect({ id[w.a.uid], w.a.pin }, { id[w.b.uid], w.b.pin });
@@ -182,6 +192,7 @@ Nets findNets(const Circuit& c) {
     }
     std::function<int(int)> root = [&](int a) { while (up[(size_t) a] != a) a = up[(size_t) a] = up[(size_t) up[(size_t) a]]; return a; };
     for (auto& w : c.wires) up[(size_t) root(idx[{ w.a.uid, w.a.pin }])] = root(idx[{ w.b.uid, w.b.pin }]);
+    std::map<std::string, int> labels; for (auto& p : c.parts) if (p.kind == Kind::Label) { const int i = idx[{ p.uid, 0 }]; auto [it, fresh] = labels.try_emplace(p.name, i); if (! fresh) up[(size_t) root(i)] = root(it->second); }
     for (size_t i = 1; i < grounds.size(); ++i) up[(size_t) root(grounds[i])] = root(grounds[0]);
     Nets n; std::map<int, int> num;
     if (! grounds.empty()) num[root(grounds[0])] = 0;
