@@ -13,5 +13,7 @@ bool hasAvx2() {
     return false;
 #endif
 }
-const Kernel& kernel() { static const Kernel& k = hasAvx2() ? kernelAvx2() : kernelBase(); return k; }
+static const Kernel* forced = nullptr;
+void forceKernel(const Kernel* k) { forced = k; }
+const Kernel& kernel() { static const Kernel& k = hasAvx2() ? kernelAvx2() : kernelBase(); return forced ? *forced : k; }
 }

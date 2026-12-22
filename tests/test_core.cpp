@@ -72,6 +72,12 @@ static void torture() {
         for (int k = 0; k < (int) (fs * .4); ++k) { seed = seed * 1664525 + 1013904223; const double noise = seed / 2147483648.0 - 1, t = k / fs, env = std::fmod(t, .25) < .15; e->tick(pk * env * (.5 * noise + (std::sin(2 * M_PI * 82 * t) > 0 ? .5 : -.5))); if (k % 97 == 0) { e->probe(nv.data()); for (double x : nv) top = std::max(top, std::abs(x)); } }
         for (int k = 0; k < (int) (fs * (l.category.rfind("Pedals: m", 0) == 0 || l.category.rfind("Pedals: d", 0) == 0 ? 2 : .7)); ++k) e->tick(0); const double a = std::abs(e->tick(0)); CHECK(e->failures() == 0, "%s at %g (%s): %ld unsolved", c.name.c_str(), fs, kn->name, e->failures()); CHECK(top < 5000, "%s: %g V somewhere", c.name.c_str(), top); CHECK(a < .05, "%s does not return to silence: %g", c.name.c_str(), a); } }
 }
+// Every control of every circuit, at random positions, on both kernels: a bias point must always be found.
+static void knobs() {
+    for (const Kernel* kn : { &kernelBase(), &kernel() }) { forceKernel(kn); unsigned seed = 7; auto U = [&] { seed = seed * 1664525 + 1013904223; return seed / 4294967296.0; };
+        for (auto& l : library()) { if (l.name.find("mains") != l.name.npos) continue; int bad = 0; for (int t = 0; t < 150; ++t) { auto c = l.make(); for (auto& p : c.parts) if (p.kind == Kind::Pot) p.params["pos"] = U(); std::string er; if (! Engine::build(c, 96000, er)) ++bad; } CHECK(bad == 0, "%s (%s): %d of 150 knob settings have no bias point", l.name.c_str(), kn->name, bad); } }
+    forceKernel(nullptr);
+}
 static void live() {
     // Turning a control and swapping tubes while a tone plays must not click.
     auto c = named("blackface"); const double fs = 96000; LiveCircuit l; l.submit(mk(c, fs), false); std::vector<double> y, b(64); const double w = 2 * M_PI * 200 / fs; long k = 0;
@@ -123,6 +129,6 @@ static void dsp() {
     CabSettings near, far; near.mic[1].on = near.mic[2].on = far.mic[1].on = far.mic[2].on = false; near.room = far.room = 0; near.mic[0].offCentre = 0; far.mic[0].offCentre = .95; auto hf = [&](CabSettings& c) { auto ir = makeCabinetIr(c, 48000); auto at = [&](double f) { std::complex<double> z = 0; for (size_t i = 0; i < ir.l.size(); ++i) z += (double) ir.l[i] * std::polar(1.0, -2 * M_PI * f * (double) i / 48000); return db(z); }; return at(4000) - at(400); }; CHECK(hf(near) > hf(far) + 2, "off-centre mic is darker: %g vs %g", hf(near), hf(far));
 }
 int main() {
-    std::setvbuf(stdout, nullptr, _IONBF, 0); tubes(); derivatives(); passive(); files(); behaviour(); broken(); torture(); live(); kernels(); pedals(); dsp();
+    std::setvbuf(stdout, nullptr, _IONBF, 0); tubes(); derivatives(); passive(); files(); behaviour(); broken(); knobs(); torture(); live(); kernels(); pedals(); dsp();
     std::printf("%d checks, %d failed\n", checks, failed); return failed ? 1 : 0;
 }

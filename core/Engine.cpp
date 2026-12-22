@@ -177,11 +177,13 @@ void Engine::makeBatches() { batches.assign((size_t) (tubes + 3) / 4, {}); if (t
 bool Engine::solveDc(std::string& error) {
     if (! reduce(1, true)) { error = "The circuit has no unique DC solution. Check for a missing ground."; return false; }
     Vec p((size_t) np), u((size_t) np, 0.0), i((size_t) np, 0.0), best = u;
+    // 0.1 uV: the last step is second order, so the answer is far better than this. Asking for much less than
+    // a nanovolt would sit below rounding once an op-amp's open-loop gain has multiplied it.
     double a = 0, da = 0.25; int tries = 0;             // raise every supply together from zero
     if (np > 0) while (a < 1) {
         const double t = std::min(1.0, a + da); u = best;
         for (int r = 0; r < np; ++r) p[(size_t) r] = P[(size_t) (constIdx * rowsP + r)] * t;
-        bool ok = newton(p.data(), u.data(), i.data(), true, 60, 1e-9, 1e-9, true) > 0; if (! ok) { u = best; ok = newton(p.data(), u.data(), i.data(), true, 150, 1e-9, 1e-9) > 0; }
+        bool ok = newton(p.data(), u.data(), i.data(), true, 60, 1e-7, 1e-8, true) > 0; if (! ok) { u = best; ok = newton(p.data(), u.data(), i.data(), true, 150, 1e-7, 1e-8) > 0; }
         if (ok) { best = u; a = t; da = std::min(0.5, da * 2); }
         else if ((da *= 0.3) < 1e-6 || ++tries > 200) { error = "No stable operating point was found. Check bias, supply polarity and wiring."; return false; }
     }
@@ -253,8 +255,10 @@ bool Engine::carryState(const Engine& o) {
 // op-amps and start them from the high state.
 void Engine::startOscillators() {
     for (size_t k = 0; k < net.dev.size(); ++k) { auto& d = net.dev[k]; if (d.type != Dev::OpAmp || d.react < 0) continue; const int a = devAt[k];
-        if (K[(size_t) (a * rowsP + a)] * dcG[(size_t) a * 3] < 1.5) continue;
-        auto& m = *(const OpAmpModel*) d.model; triggers.push_back({ a, d.ports[1].sn, d.ports[2].sp, m.headHi, m.headLo }); const double top = dcX[(size_t) d.ports[1].sn] - m.headHi - 0.05; const auto& e = net.react[(size_t) d.react];
+        const double loop = K[(size_t) (a * rowsP + a)]; if (loop * d.p0 < 1.5) continue;      // wired as a trigger, whichever side it rests on
+        auto& m = *(const OpAmpModel*) d.model; triggers.push_back({ a, d.ports[1].sn, d.ports[2].sp, m.headHi, m.headLo });
+        if (loop * dcG[(size_t) a * 3] < 1.5) continue;              // already settled to one side
+        const double top = dcX[(size_t) d.ports[1].sn] - m.headHi - 0.05; const auto& e = net.react[(size_t) d.react];
         s[(size_t) d.react] = 2 * e.val * fs * top; v[(size_t) a] = 0.3; v[(size_t) a + 1] = -m.headHi - 0.05; v[(size_t) a + 2] = dcX[(size_t) d.ports[2].sp] - top; }
     vPrev = vPrev2 = v;
 }
@@ -292,6 +296,7 @@ double Engine::tick(double in) {
                 if (k > 0) { std::copy(guess, guess + np, good); t = to; if (t >= 1) { solved = true; break; } dt *= 2; } else dt *= 0.25;
             }
             jumped = true;
+            if (! solved) { std::copy(good, good + np, guess); const int m = newton(p, guess, cur.data(), false, 100, 1e-6, 1e-6, true); it += 100; solved = m > 0; }      // a latching transistor: let full steps find the other state
             if (! solved) {
                 // Hold the output. If the circuit stays unsolvable for a few milliseconds, restart it from rest.
                 ++fails; std::copy(v.begin(), v.end(), guess); if (++stuck > (long) (fs * 0.004)) { stuck = 0; std::copy(rest.s.begin(), rest.s.end(), s.begin()); std::copy(rest.v.begin(), rest.v.end(), v.begin()); vPrev = v; vPrev2 = v; std::copy(rest.flux.begin(), rest.flux.end(), coreFlux.begin()); std::copy(rest.fluxV.begin(), rest.fluxV.end(), coreV.begin()); }

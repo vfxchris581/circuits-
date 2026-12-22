@@ -23,5 +23,6 @@ const Kernel& kernelBase();
 const Kernel& kernelAvx2();                          // only call when hasAvx2()
 bool hasAvx2();
 const Kernel& kernel();
+void forceKernel(const Kernel*);                     // tests only; null restores the automatic choice
 inline int padded(int n) { return (n + 3) & ~3; }
 }
