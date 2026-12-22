@@ -45,7 +45,7 @@ public:
     void requestAnalysis(int block, double hz, double volts);
     const std::atomic<float>* netVolts(int block) const { return volts[(size_t) block].data(); }
     std::atomic<float> inPeak { 0 }, outPeak { 0 }, cpu { 0 }; std::atomic<int> buildCount { 0 }; std::atomic<bool> building { false };
-    static constexpr int kScope = 1 << 15; std::array<std::atomic<float>, kScope> scopeIn {}, scopeOut {}; std::atomic<int> scopePos { 0 };
+    static constexpr int kScope = 1 << 15; std::vector<std::atomic<float>> scopeIn = std::vector<std::atomic<float>>(kScope), scopeOut = std::vector<std::atomic<float>>(kScope); std::atomic<int> scopePos { 0 };
     juce::AudioProcessorValueTreeState params;
     bool liteGraphics = false; int uiW = 1280, uiH = 820;
     long unsolved() const;
