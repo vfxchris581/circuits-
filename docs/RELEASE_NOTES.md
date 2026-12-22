@@ -19,3 +19,11 @@ See the README for what is included, what is not built yet, and how accuracy was
 - Drag any circuit, the NAM capture or the cabinet to any place in the chain; up to ten circuits.
 - New digital reverb (plate, room, hall) and tube spring reverb. They replace the earlier three-chip reverb, which sounded like separate echoes.
 - Time effects are now added after the preamp instead of in front of it, and bypass follows its circuit when moved.
+
+## 0.4.0
+
+- Parts list: rows light up under the mouse, the part you are holding stays marked, and headings fold their group.
+- Drag a part straight onto the bench. Landing spots glow, and a bar at the top says what will happen when you let go. Parts wire themselves up.
+- Easy mode: numbered stages, plain-language explanations, a shorter parts list, and step-by-step builds of a first tube stage or any library circuit. An unfinished build lets the sound pass by.
+- Parts with no wires are ringed in red in Easy mode.
+- Light graphics has moved to the File menu.

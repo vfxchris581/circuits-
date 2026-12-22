@@ -42,6 +42,7 @@ struct Circuit {
     std::string name = "Untitled", notes;
     std::vector<Component> parts;
     std::vector<Wire> wires;
+    int uidFloor = 0;                                   // new parts are numbered above this; a guided build reserves the ids below
 
     Component* find(int uid);
     const Component* find(int uid) const;

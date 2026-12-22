@@ -1,4 +1,5 @@
 #include "Processor.h"
+#include "Guide.h"
 #include "Editor.h"
 #include "NAM/dsp.h"
 #include "NAM/get_dsp.h"
@@ -45,7 +46,7 @@ void Rig::remove(int i) { if (i < 0 || i >= (int) blocks.size()) return; auto o 
 // ---------------------------------------------------------------- saved form
 ValueTree Rig::toTree() const {
     ValueTree t("Rig"); t.setProperty("version", 2, nullptr); t.setProperty("namAt", namAt, nullptr); t.setProperty("cabAt", cabAt, nullptr); t.setProperty("cabFirst", cabFirst, nullptr);
-    for (auto& b : blocks) { ValueTree c("Block"); c.setProperty("on", b.on, nullptr); c.setProperty("slot", b.slot, nullptr); c.setProperty("circuit", String::fromUTF8(b.circuit.save().c_str()), nullptr); t.appendChild(c, nullptr); }
+    for (auto& b : blocks) { ValueTree c("Block"); c.setProperty("on", b.on, nullptr); c.setProperty("slot", b.slot, nullptr); if (b.guide.isNotEmpty()) { c.setProperty("guide", b.guide, nullptr); c.setProperty("pending", b.pending, nullptr); } c.setProperty("circuit", String::fromUTF8(b.circuit.save().c_str()), nullptr); t.appendChild(c, nullptr); }
     ValueTree k("Cabinet"); k.setProperty("on", cabOn, nullptr); k.setProperty("speaker", cab.speaker, nullptr); k.setProperty("box", cab.box, nullptr); k.setProperty("back", cab.back, nullptr); k.setProperty("room", cab.room, nullptr); k.setProperty("roomSize", cab.roomSize, nullptr); k.setProperty("align", cab.align, nullptr); k.setProperty("cone", coneDrive, nullptr);
     for (auto& m : cab.mic) { ValueTree q("Mic"); q.setProperty("on", m.on, nullptr); q.setProperty("model", m.model, nullptr); q.setProperty("driver", m.driver, nullptr); q.setProperty("off", m.offCentre, nullptr); q.setProperty("dist", m.distanceCm, nullptr); q.setProperty("height", m.heightCm, nullptr); q.setProperty("angle", m.angleDeg, nullptr); q.setProperty("level", m.level, nullptr); q.setProperty("pan", m.pan, nullptr); q.setProperty("invert", m.invert, nullptr); k.appendChild(q, nullptr); }
     t.appendChild(k, nullptr);
@@ -58,7 +59,7 @@ bool Rig::fromTree(const ValueTree& t, Rig& out) {
     Rig r; int slot = 0; auto num = [](const ValueTree& q, const char* id, double d) { const double v = (double) q.getProperty(id, d); return std::isfinite(v) ? v : d; };
     r.namAt = juce::jlimit(0, 99, (int) num(t, "namAt", 99)); r.cabAt = juce::jlimit(0, 99, (int) num(t, "cabAt", 99)); r.cabFirst = t.getProperty("cabFirst", false);
     for (auto c : t) {
-        if (c.hasType("Block") && r.blocks.size() < (size_t) kMaxBlocks) { Block b; std::string e; b.on = c.getProperty("on", true); b.slot = c.getProperty("slot", (int) r.blocks.size()); if (! gcl::Circuit::load(c["circuit"].toString().toStdString(), b.circuit, e)) return false; r.blocks.push_back(std::move(b)); }
+        if (c.hasType("Block") && r.blocks.size() < (size_t) kMaxBlocks) { Block b; std::string e; b.on = c.getProperty("on", true); b.slot = c.getProperty("slot", (int) r.blocks.size()); b.guide = c["guide"].toString(); b.pending = c.getProperty("pending", false); if (! gcl::Circuit::load(c["circuit"].toString().toStdString(), b.circuit, e)) return false; if (b.guide.isNotEmpty()) b.circuit.uidFloor = gcl::kGuideIds; r.blocks.push_back(std::move(b)); }
         else if (c.hasType("Cabinet")) {
             r.cabOn = c.getProperty("on", true); r.cab.speaker = juce::jlimit(0, (int) gcl::speakers().size() - 1, (int) num(c, "speaker", 0)); r.cab.box = juce::jlimit(0, (int) gcl::boxes().size() - 1, (int) num(c, "box", 9)); r.cab.back = num(c, "back", -1); r.cab.room = num(c, "room", .1); r.cab.roomSize = num(c, "roomSize", .4); r.cab.align = c.getProperty("align", false); r.coneDrive = (float) num(c, "cone", .5);
             int i = 0; for (auto q : c) if (i < 3) { auto& m = r.cab.mic[i++]; m.on = q["on"]; m.model = juce::jlimit(0, (int) gcl::mics().size() - 1, (int) num(q, "model", 0)); m.driver = (int) num(q, "driver", 0); m.offCentre = num(q, "off", .3); m.distanceCm = num(q, "dist", 3); m.heightCm = num(q, "height", 0); m.angleDeg = num(q, "angle", 0); m.level = num(q, "level", 1); m.pan = num(q, "pan", 0); m.invert = q["invert"]; } }
@@ -106,14 +107,14 @@ void Processor::moveItem(int from, int to) { auto o = model.chain(); if (from < 
 // A pedal-type circuit runs on 40 V or less; an amp's output stage is recognised by its speaker.
 static bool isLow(const gcl::Circuit& c) { double v = 0; for (auto& p : c.parts) if (p.kind == gcl::Kind::Supply || p.kind == gcl::Kind::AcSource) v = std::max(v, std::abs(p.get("value"))); return v <= 40; }
 static bool hasSpeaker(const gcl::Circuit& c) { for (auto& p : c.parts) if (p.kind == gcl::Kind::Speaker) return true; return false; }
-int Processor::addCircuit(gcl::Circuit c, const std::string& category) {
+int Processor::addCircuit(gcl::Circuit c, const std::string& category, const String& guide) {
     if (model.blocks.size() >= (size_t) kMaxBlocks) return -1;
     for (auto& p : c.parts) if (p.kind == gcl::Kind::Pot) p.params["knob"] = 0;
     const auto o = model.chain(); int firstAmp = -1, firstPower = -1, lastCircuit = -1, cabPos = 0; for (int i = 0; i < (int) o.size(); ++i) { if (o[(size_t) i] == kCabItem) cabPos = i; if (o[(size_t) i] >= 100) continue; auto& q = model.blocks[(size_t) o[(size_t) i]].circuit; lastCircuit = i; if (! isLow(q) && firstAmp < 0) firstAmp = i; if (hasSpeaker(q) && firstPower < 0) firstPower = i; }
     const bool time = category.find("delay") != std::string::npos || category.find("modulation") != std::string::npos; int at = lastCircuit + 1;
     if (category.rfind("Pedals", 0) == 0) at = ! time ? (firstAmp >= 0 ? firstAmp : lastCircuit + 1) : firstPower > firstAmp ? firstPower : firstAmp >= 0 && firstPower >= 0 ? cabPos + 1 : lastCircuit + 1;   // drives in front, time effects between preamp and power amp or after the cabinet
     else if (category == "Preamps" && firstPower >= 0) at = firstPower;
-    int id = -1; edit([&](Rig& r) { id = r.insert({ std::move(c), true, -1 }, at); }); return id;
+    int id = -1; edit([&](Rig& r) { id = r.insert({ std::move(c), true, -1, guide, guide.isNotEmpty() }, at); }); return id;
 }
 void Processor::commit() { { const juce::ScopedLock l(lock); shared = model; ++sharedVersion; ++analysisWanted; } notify(); }
 String Processor::circuitsText() const { auto r = model; for (auto& b : r.blocks) for (auto& p : b.circuit.parts) if (p.kind == gcl::Kind::Pot) p.params["pos"] = knobValue(p); for (auto& s : r.ir) s.wav.reset(); r.namFile.reset(); return r.toTree().toXmlString(juce::XmlElement::TextFormat().singleLine()); }
@@ -127,7 +128,7 @@ bool Processor::undo() { if (undoStack.empty()) return false; redoStack.push_bac
 bool Processor::redo() { if (redoStack.empty()) return false; undoStack.push_back(circuitsText()); auto t = redoStack.back(); redoStack.pop_back(); lastMerge.clear(); restoreText(t); return true; }
 void Processor::loadCircuit(int b, gcl::Circuit c) {
     for (auto& p : c.parts) if (p.kind == gcl::Kind::Pot) p.params["knob"] = 0;
-    edit([&](Rig& r) { if (b >= (int) r.blocks.size()) { if (r.blocks.size() < (size_t) kMaxBlocks) r.blocks.push_back({ std::move(c), true, -1 }); } else r.blocks[(size_t) b].circuit = std::move(c); });
+    edit([&](Rig& r) { if (b >= (int) r.blocks.size()) { if (r.blocks.size() < (size_t) kMaxBlocks) r.blocks.push_back({ std::move(c), true, -1 }); } else { r.blocks[(size_t) b].circuit = std::move(c); r.blocks[(size_t) b].guide.clear(); r.blocks[(size_t) b].pending = false; } });
 }
 void Processor::setKnob(int b, int uid, double pos) {
     if (b < 0 || b >= (int) model.blocks.size()) return;
@@ -177,6 +178,7 @@ void Processor::rebuild() {
     for (int i = 0; i < kMaxBlocks; ++i) {
         auto& b = built[(size_t) i]; live[(size_t) i].collect();
         if (! home[(size_t) i]) { if (! listed(orderUsed, i)) active[(size_t) i] = false; b = {}; continue; }      // a removed circuit plays on until the audio thread has let go of it
+        if (home[(size_t) i]->pending) { BlockStatus s; s.nets = gcl::findNets(home[(size_t) i]->circuit); active[(size_t) i] = false; b = {}; const juce::ScopedLock l(lock); stat[(size_t) i] = std::move(s); continue; }
         auto& c = home[(size_t) i]->circuit; std::vector<double> k; for (auto& p : c.parts) if (p.kind == gcl::Kind::Pot) { p.params["pos"] = knobValue(p); k.push_back(p.params["pos"]); }
         if (! fresh && b.rate == rate && b.knobs == k) continue;
         auto bare = c; for (auto& p : bare.parts) { p.params["pos"] = p.kind == gcl::Kind::Pot ? 0 : p.get("pos"); p.x = p.y = p.rot = 0; p.name.clear(); } const auto text = bare.save();

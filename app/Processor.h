@@ -9,7 +9,8 @@ namespace nam { class DSP; }
 // Everything a project file or DAW session stores, apart from host parameters.
 struct IrSlot { juce::String name; juce::MemoryBlock wav; bool on = false, invert = false; float level = 0, pan = 0, delayMs = 0, lowCut = 20, highCut = 20000; };
 // slot: the block's permanent home in the audio engine and its on/off host parameter; it never changes when the chain is reordered.
-struct Block { gcl::Circuit circuit; bool on = true; int slot = -1; };
+// guide: name of the circuit being built step by step; pending: it is not finished, so the signal passes it by.
+struct Block { gcl::Circuit circuit; bool on = true; int slot = -1; juce::String guide = {}; bool pending = false; };
 constexpr int kNamItem = 100, kCabItem = 101;      // chain entries that are not circuits
 struct Rig {
     std::vector<Block> blocks;
@@ -40,7 +41,7 @@ public:
     bool canUndo() const { return ! undoStack.empty(); }
     bool canRedo() const { return ! redoStack.empty(); }
     void loadCircuit(int block, gcl::Circuit);              // block == size() appends
-    int addCircuit(gcl::Circuit, const std::string& category);   // puts it where a player would; returns its index
+    int addCircuit(gcl::Circuit, const std::string& category, const juce::String& guide = {});   // puts it where a player would; returns its index
     void moveItem(int fromChainPos, int toChainPos);
     juce::RangedAudioParameter* onParam(int block) const;
     juce::String loadNam(const juce::File&);                // returns an error message, or empty

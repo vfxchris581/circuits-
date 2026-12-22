@@ -9,7 +9,7 @@ permissions:
   contents: write
 concurrency: { group: "${{ github.ref }}", cancel-in-progress: true }
 env:
-  VERSION: 0.3.0
+  VERSION: 0.4.0
   PLUGINVAL: https://github.com/Tracktion/pluginval/releases/download/v1.0.4
 jobs:
   engine:

@@ -92,7 +92,7 @@ const Component* Circuit::find(int uid) const { for (auto& p : parts) if (p.uid 
 Component* Circuit::findName(const std::string& n) { for (auto& p : parts) if (p.name == n) return &p; return nullptr; }
 
 Component& Circuit::add(Kind k, int x, int y, int rot, const std::string& model) {
-    Component c;
+    Component c; c.uid = uidFloor;
     for (auto& p : parts) c.uid = std::max(c.uid, p.uid);
     ++c.uid; c.kind = k; c.x = x; c.y = y; c.rot = rot & 3;
     c.model = model.empty() ? info(k).defaultModel : model;

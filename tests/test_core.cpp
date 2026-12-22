@@ -1,4 +1,5 @@
 #include "Cabinet.h"
+#include "Guide.h"
 #include "Library.h"
 #include "Live.h"
 #include "Resampler.h"
@@ -140,7 +141,21 @@ static void dsp() {
     for (size_t s = 0; s < speakers().size(); ++s) for (size_t b = 0; b < boxes().size(); ++b) { CabSettings c; c.speaker = (int) s; c.box = (int) b; c.mic[1].on = c.mic[2].on = b % 2; c.mic[1].model = 3; c.mic[1].distanceCm = 20; auto ir = makeCabinetIr(c, 48000); double e = 0; for (float v : ir.l) e += v * v; CHECK(std::isfinite(e) && e > 1e-4 && e < 100, "cabinet %zu/%zu energy %g", s, b, e); }
     CabSettings near, far; near.mic[1].on = near.mic[2].on = far.mic[1].on = far.mic[2].on = false; near.room = far.room = 0; near.mic[0].offCentre = 0; far.mic[0].offCentre = .95; auto hf = [&](CabSettings& c) { auto ir = makeCabinetIr(c, 48000); auto at = [&](double f) { std::complex<double> z = 0; for (size_t i = 0; i < ir.l.size(); ++i) z += (double) ir.l[i] * std::polar(1.0, -2 * M_PI * f * (double) i / 48000); return db(z); }; return at(4000) - at(400); }; CHECK(hf(near) > hf(far) + 2, "off-centre mic is darker: %g vs %g", hf(near), hf(far));
 }
+// Easy mode: every library circuit is explained, and building it step by step gives exactly the original.
+static void guide() {
+    auto job = [](const char* circ, const char* part) { auto c = named(circ); auto* p = c.findName(part); CHECK(p != nullptr, "%s has no %s", circ, part); return p ? explain(c).notes[p->uid].title : std::string(); };
+    CHECK(job("2203", "R3") == "Plate resistor", "R3"); CHECK(job("2203", "R6") == "Cathode resistor", "R6"); CHECK(job("2203", "V4") == "Cathode follower tube", "V4"); CHECK(job("2203", "C3") == "Coupling capacitor", "C3"); CHECK(job("2203", "C4") == "Bright capacitor", "C4"); CHECK(job("2203", "R12") == "Slope resistor", "R12"); CHECK(job("2203", "C1") == "Filter capacitor", "C1");
+    CHECK(job("British 50 W", "V1") == "Phase inverter tube", "V1"); CHECK(job("British 50 W", "R14") == "Negative feedback resistor", "R14"); CHECK(job("British 50 W", "R4") == "Tail resistor", "R4"); CHECK(job("5Y3", "D1") == "Rectifier diode", "D1"); CHECK(job("808", "D1") == "Clipping diode", "D1"); CHECK(job("Orange-style)", "R3") == "Plate resistor", "R3");
+    std::vector<std::string> all { firstLesson().name }; for (auto& l : library()) all.push_back(l.name);
+    for (auto& n : all) { Circuit t; CHECK(guideTarget(n, t), "%s", n.c_str()); const auto e = explain(t); CHECK(e.stages.size() >= 2 && t.find(e.stages[0].anchor)->kind == Kind::Input, "%s starts at the input", n.c_str()); std::map<int, int> seen; for (auto& s : e.stages) { CHECK(! s.title.empty() && ! s.text.empty() && s.title != "Other parts", "%s: %s", n.c_str(), s.title.c_str()); for (int u : s.parts) ++seen[u]; }
+        for (auto& p : t.parts) { const auto k = e.notes.find(p.uid); CHECK(k != e.notes.end() && ! k->second.title.empty() && ! k->second.what.empty(), "%s: %s has no explanation", n.c_str(), p.name.c_str()); if (p.kind != Kind::Ground && p.kind != Kind::Label && p.kind != Kind::Junction) CHECK(seen[p.uid] == 1 || k->second.title == "Not connected yet", "%s: %s is in %d stages", n.c_str(), p.name.c_str(), seen[p.uid]); }
+        const auto steps = buildSteps(t, e); Circuit c; c.uidFloor = kGuideIds; int guard = 0; while (const int u = nextStep(c, steps)) { placeStep(c, t, steps, u); explain(c); auto x = c; CHECK(x.add(Kind::Resistor, 0, 0).uid > 900000, "new parts get free ids"); if (++guard > 500) break; }
+        CHECK(c.parts.size() == t.parts.size() && c.wires.size() == t.wires.size(), "%s: rebuilt %zu/%zu parts, %zu/%zu wires", n.c_str(), c.parts.size(), t.parts.size(), c.wires.size(), t.wires.size()); const auto a = findNets(t), b = findNets(c); std::map<int, int> m; bool same = a.count == b.count; for (auto& [k, v] : a.of) { auto [it, fresh] = m.try_emplace(v, b.at(k.first, k.second)); same &= it->second == b.at(k.first, k.second); } CHECK(same, "%s: connections differ", n.c_str()); }
+    std::string er; CHECK(Engine::build(firstLesson(), 96000, er) != nullptr, "first lesson: %s", er.c_str());
+    Circuit odd; explain(odd); odd.add(Kind::Ground, 0, 0); const int r = odd.add(Kind::Resistor, 5, 5).uid; CHECK(explain(odd).notes[r].title == "Not connected yet", "loose part");
+}
+
 int main() {
-    std::setvbuf(stdout, nullptr, _IONBF, 0); tubes(); derivatives(); passive(); files(); behaviour(); broken(); knobs(); torture(); live(); kernels(); pedals(); dsp();
+    std::setvbuf(stdout, nullptr, _IONBF, 0); tubes(); derivatives(); passive(); files(); behaviour(); broken(); knobs(); torture(); live(); kernels(); pedals(); dsp(); guide();
     std::printf("%d checks, %d failed\n", checks, failed); return failed ? 1 : 0;
 }

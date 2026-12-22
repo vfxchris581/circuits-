@@ -4,9 +4,17 @@
 #include "Schematic.h"
 
 struct Palette : juce::Component, juce::ListBoxModel {
-    Palette(); std::function<void(gcl::Kind, std::string)> onPick;
-    int getNumRows() override { return (int) shown.size(); } void paintListBoxItem(int, juce::Graphics&, int, int, bool) override; void listBoxItemClicked(int, const juce::MouseEvent&) override; void resized() override; void paint(juce::Graphics&) override;
-    struct Item { juce::String text; gcl::Kind kind; std::string model; bool head; }; std::vector<Item> all, shown; juce::TextEditor find; juce::ListBox list { {}, this }; void filter();
+    Palette(); std::function<void(gcl::Kind, std::string)> onPick; std::function<void(const juce::MouseEvent&, bool released)> onDrag;      // onDrag: a part is being carried out of the list
+    void setMode(bool easy, const gcl::Component* next); void release();      // next: the part a guided build is waiting for
+    int getNumRows() override { return (int) shown.size(); } void paintListBoxItem(int, juce::Graphics&, int, int, bool) override; void resized() override; void paint(juce::Graphics&) override; void returnKeyPressed(int) override; juce::String getTooltipForRow(int) override;
+    void mouseDown(const juce::MouseEvent&) override; void mouseDrag(const juce::MouseEvent&) override; void mouseUp(const juce::MouseEvent&) override; void mouseMove(const juce::MouseEvent&) override; void mouseExit(const juce::MouseEvent&) override;
+    struct Item { juce::String text; gcl::Kind kind; std::string model; int type; juce::String hint = {}; }; enum { part, head, more };
+    std::vector<Item> all, basic, shown; std::set<juce::String> closed; juce::TextEditor find; juce::ListBox list { {}, this }; void filter(); void pick(int); int rowAt(const juce::MouseEvent&); bool isHeld(const Item&) const;
+    bool easy = false, full = false, dragging = false; int hot = -1, down = -1; Item held { {}, gcl::Kind::Count, {}, head }, next { {}, gcl::Kind::Count, {}, head };
+};
+struct Coach : juce::Component, juce::Timer {        // Easy mode: what this is, what it does, where it goes
+    explicit Coach(SchematicView&); void sync(); void paint(juce::Graphics&) override; void resized() override; void timerCallback() override { if (isShowing()) sync(); }
+    SchematicView& view; juce::TextButton back { "Back" }, next { "Next" }, place { "Place it for me" }, stop { "Stop building" }, build { "Build a circuit step by step" }; std::function<void()> onBuild; juce::String key, over, title, body, tip, foot; juce::Colour accent; float progress = -1;
 };
 struct Inspector : juce::Component, juce::Timer {
     Inspector(Processor&, SchematicView&); void sync(); void paint(juce::Graphics&) override; void resized() override; void timerCallback() override; std::function<void()> onEdit;

@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.22)
 # 10.15 is the oldest macOS with the C++ library support this code needs; every 2015 Mac runs 10.15 to 12.
 set(CMAKE_OSX_DEPLOYMENT_TARGET "10.15" CACHE STRING "Oldest supported macOS")
-project(GuitarCircuitLab VERSION 0.3.0 LANGUAGES C CXX)
+project(GuitarCircuitLab VERSION 0.4.0 LANGUAGES C CXX)
 if(APPLE)
     enable_language(OBJC OBJCXX)
 endif()
@@ -18,7 +18,7 @@ if(MSVC)
 endif()
 option(GCL_BUILD_APP "Build the standalone app and VST3" ON)
 
-add_library(gcl_core STATIC core/Circuit.cpp core/Models.cpp core/Engine.cpp core/Library.cpp core/Live.cpp core/Cabinet.cpp core/Kernel.cpp core/KernelBase.cpp core/KernelAvx2.cpp)
+add_library(gcl_core STATIC core/Circuit.cpp core/Models.cpp core/Engine.cpp core/Library.cpp core/Guide.cpp core/Live.cpp core/Cabinet.cpp core/Kernel.cpp core/KernelBase.cpp core/KernelAvx2.cpp)
 target_include_directories(gcl_core PUBLIC core)
 set_target_properties(gcl_core PROPERTIES POSITION_INDEPENDENT_CODE ON)
 if(MSVC)
