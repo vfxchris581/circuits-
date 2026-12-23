@@ -66,14 +66,16 @@ jobs:
             otool -arch x86_64 -l "$b" | grep -A4 -E "LC_BUILD_VERSION|LC_VERSION_MIN_MACOSX"
             otool -arch x86_64 -l "$b" | grep -qE "(minos|version) 10\.15"
           done
-      - name: Check the icon
-        run: |
-          A="build/GuitarCircuitLab_artefacts/Release/Standalone/Circuit.app/Contents"; plutil -p "$A/Info.plist" | grep -E "CFBundleIconFile|CFBundleName|CFBundleIdentifier"
-          iconutil -c iconset "$A/Resources/Icon.icns" -o /tmp/i.iconset; ls -la /tmp/i.iconset; test $(ls /tmp/i.iconset | wc -l) -ge 6
       - name: Start the app on Intel
         run: |
           "build/GuitarCircuitLab_artefacts/Release/Standalone/Circuit.app/Contents/MacOS/Circuit" & P=$!; sleep 8; kill -0 $P; kill $P
       - run: installer/make_dmg.sh build/GuitarCircuitLab_artefacts/Release "$VERSION"
+      - name: Check the name and icon in the DMG
+        run: |
+          hdiutil attach -quiet -mountpoint /tmp/dmg dist/*.dmg; A=/tmp/dmg/Circuit.app/Contents
+          plutil -p "$A/Info.plist" | grep '"CFBundleName" => "Circuit"'
+          iconutil -c iconset "$A/Resources/Icon.icns" -o /tmp/i.iconset; ls /tmp/i.iconset; test "$(ls /tmp/i.iconset | wc -l)" -ge 10
+          "$A/MacOS/Circuit" & P=$!; sleep 8; kill -0 $P; kill $P; sleep 1; hdiutil detach -quiet /tmp/dmg
       - name: Validate the VST3
         run: |
           curl -sSLo pv.zip "$PLUGINVAL/pluginval_macOS.zip" && unzip -q pv.zip

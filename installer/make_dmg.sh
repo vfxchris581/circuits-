@@ -6,6 +6,8 @@ ART="$1"; VERSION="$2"; ID="${CODESIGN_IDENTITY:--}"; ROOT="$(cd "$(dirname "$0"
 STAGE="$(mktemp -d)"; mkdir -p "$ROOT/dist"
 ditto "$ART/Standalone/Circuit.app" "$STAGE/Circuit.app"
 ditto "$ART/VST3/Circuit.vst3" "$STAGE/Circuit.vst3"
+# The icon JUCE makes holds only two sizes; this one has them all.
+cp "$ROOT/app/icon/Icon.icns" "$STAGE/Circuit.app/Contents/Resources/Icon.icns"
 cat > "$STAGE/entitlements.plist" <<P
 <?xml version="1.0" encoding="UTF-8"?><!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict><key>com.apple.security.device.audio-input</key><true/></dict></plist>
