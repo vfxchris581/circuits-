@@ -33,3 +33,8 @@ See the README for what is included, what is not built yet, and how accuracy was
 - New name and icon: Guitar Circuit Lab is now called Circuit. Projects, saved rigs and settings carry over.
 - On Windows the installer removes the old-named version. On a Mac, delete the old app and plugin yourself.
 - New background picture. File, Background picture turns it off.
+
+## 0.6.0
+
+- Gear view: your whole chain as pedals, amp heads and a speaker cabinet with working controls. The button is at the right of the chain.
+- Double-click a piece of gear to open its circuit. Right-click to choose a finish; it is saved with the rig.

@@ -10,7 +10,7 @@ namespace nam { class DSP; }
 struct IrSlot { juce::String name; juce::MemoryBlock wav; bool on = false, invert = false; float level = 0, pan = 0, delayMs = 0, lowCut = 20, highCut = 20000; };
 // slot: the block's permanent home in the audio engine and its on/off host parameter; it never changes when the chain is reordered.
 // guide: name of the circuit being built step by step; pending: it is not finished, so the signal passes it by.
-struct Block { gcl::Circuit circuit; bool on = true; int slot = -1; juce::String guide = {}; bool pending = false; };
+struct Block { gcl::Circuit circuit; bool on = true; int slot = -1; juce::String guide = {}; bool pending = false; int finish = -1; };        // finish: colour in the gear view, -1 = automatic
 constexpr int kNamItem = 100, kCabItem = 101;      // chain entries that are not circuits
 struct Rig {
     std::vector<Block> blocks;
