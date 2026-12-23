@@ -27,3 +27,9 @@ See the README for what is included, what is not built yet, and how accuracy was
 - Easy mode: numbered stages, plain-language explanations, a shorter parts list, and step-by-step builds of a first tube stage or any library circuit. An unfinished build lets the sound pass by.
 - Parts with no wires are ringed in red in Easy mode.
 - Light graphics has moved to the File menu.
+
+## 0.5.0
+
+- New name and icon: Guitar Circuit Lab is now called Circuit. Projects, saved rigs and settings carry over.
+- On Windows the installer removes the old-named version. On a Mac, delete the old app and plugin yourself.
+- New background picture. File, Background picture turns it off.

@@ -1,10 +1,12 @@
-# Guitar Circuit Lab
+# Circuit
 
 Design guitar amplifiers and pedals from individual electronic parts and play through them while you do it. Standalone app and VST3 plugin for Windows 10/11 and macOS 10.15 or later (Intel and Apple Silicon, including 2015 Intel Macs).
 
+Called Guitar Circuit Lab up to version 0.4.0. The plugin ID, session format and settings are unchanged, so existing projects open as before.
+
 There is no distortion algorithm in this project. The schematic you draw is solved as an electrical network at every sample, and the sound is the voltage at the output jack.
 
-## What works now (0.4.0)
+## What works now (0.5.0)
 
 - **Circuit solver.** Full nodal analysis with Newton's method, exact elimination of the linear part, trapezoidal integration, DC operating point, small-signal response, harmonic analysis.
 - **Parts.** 20 tube types, 20 diodes and rectifiers, bipolar transistors, JFETs, MOSFETs, op-amps (gain-bandwidth, slew rate and supply clipping), resistors, capacitors, pots, switches, chokes, output and power transformers with core saturation, reactive speaker loads, DC supplies with sag, AC mains.
@@ -17,6 +19,7 @@ There is no distortion algorithm in this project. The schematic you draw is solv
 - **Easy mode.** Splits any circuit into numbered stages, explains each stage and part in plain words, and guides you through building a circuit part by part with glowing outlines. The explanations are worked out from the wiring, so they also cover circuits you change or draw.
 - **Drag and drop.** Carry a part from the list onto the bench. Everything it can connect to lights up: drop it on a wire to put it in line, on a tube to swap it, on a resistor to put it alongside, or on a pin to connect it.
 - **Chain in any order.** Up to ten circuits, a NAM capture and the cabinet stage (three mics, two IR loaders). Drag a card to move it; circuits keep running, so delay and reverb tails survive. Levels between pedals and amp stages are matched automatically, like an effects loop.
+- **Background picture.** Shown behind the whole window; switch it off in the File menu. Light graphics also turns it off.
 - **Displays.** Frequency and phase response, harmonics, oscilloscope, spectrum, bias table.
 - **64 host parameters** follow the pots in your circuits. Sessions store the whole rig, including IR and NAM files.
 

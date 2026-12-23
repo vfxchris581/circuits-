@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.22)
 # 10.15 is the oldest macOS with the C++ library support this code needs; every 2015 Mac runs 10.15 to 12.
 set(CMAKE_OSX_DEPLOYMENT_TARGET "10.15" CACHE STRING "Oldest supported macOS")
-project(GuitarCircuitLab VERSION 0.4.0 LANGUAGES C CXX)
+project(GuitarCircuitLab VERSION 0.5.0 LANGUAGES C CXX)
 if(APPLE)
     enable_language(OBJC OBJCXX)
 endif()
@@ -59,15 +59,17 @@ if(GCL_BUILD_APP)
     endif()
 
     juce_add_plugin(GuitarCircuitLab
-        PRODUCT_NAME "Guitar Circuit Lab" COMPANY_NAME "vfxchris581" BUNDLE_ID com.vfxchris581.guitarcircuitlab
+        PRODUCT_NAME "Circuit" ICON_BIG "${CMAKE_CURRENT_SOURCE_DIR}/app/icon/icon.png" ICON_SMALL "${CMAKE_CURRENT_SOURCE_DIR}/app/icon/icon_small.png" COMPANY_NAME "vfxchris581" BUNDLE_ID com.vfxchris581.guitarcircuitlab
         PLUGIN_MANUFACTURER_CODE Vfxc PLUGIN_CODE Gclb FORMATS VST3 Standalone VST3_CATEGORIES Fx Distortion
-        MICROPHONE_PERMISSION_ENABLED TRUE MICROPHONE_PERMISSION_TEXT "Guitar Circuit Lab needs audio input to hear your guitar."
+        MICROPHONE_PERMISSION_ENABLED TRUE MICROPHONE_PERMISSION_TEXT "Circuit needs audio input to hear your guitar."
         HARDENED_RUNTIME_ENABLED TRUE HARDENED_RUNTIME_OPTIONS com.apple.security.device.audio-input
         COPY_PLUGIN_AFTER_BUILD FALSE)
     juce_generate_juce_header(GuitarCircuitLab)
+    juce_add_binary_data(gcl_art HEADER_NAME Art.h NAMESPACE Art SOURCES app/art/backdrop.jpg)
+    set_target_properties(gcl_art PROPERTIES POSITION_INDEPENDENT_CODE ON)
     set(APP_SOURCES app/Processor.cpp app/Editor.cpp app/Schematic.cpp app/Panels.cpp $<TARGET_OBJECTS:nam_core>)
     set(APP_DEFS JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_VST3_CAN_REPLACE_VST2=0 JUCE_DISPLAY_SPLASH_SCREEN=0 GCL_VERSION="${PROJECT_VERSION}")
-    set(APP_LIBS gcl_core juce::juce_audio_utils juce::juce_dsp juce::juce_audio_formats juce::juce_recommended_config_flags juce::juce_recommended_lto_flags)
+    set(APP_LIBS gcl_core gcl_art juce::juce_audio_utils juce::juce_dsp juce::juce_audio_formats juce::juce_recommended_config_flags juce::juce_recommended_lto_flags)
     target_sources(GuitarCircuitLab PRIVATE ${APP_SOURCES})
     target_include_directories(GuitarCircuitLab PRIVATE app)
     target_include_directories(GuitarCircuitLab SYSTEM PRIVATE $<TARGET_PROPERTY:nam_core,INTERFACE_INCLUDE_DIRECTORIES>)
@@ -80,7 +82,7 @@ if(GCL_BUILD_APP)
     target_sources(gcl_app_tests PRIVATE tests/test_app.cpp ${APP_SOURCES})
     target_include_directories(gcl_app_tests PRIVATE app)
     target_include_directories(gcl_app_tests SYSTEM PRIVATE $<TARGET_PROPERTY:nam_core,INTERFACE_INCLUDE_DIRECTORIES>)
-    target_compile_definitions(gcl_app_tests PRIVATE ${APP_DEFS} NAM_ENABLE_A2_FAST GCL_TESTS=1 JUCE_MODAL_LOOPS_PERMITTED=1 JucePlugin_Name="Guitar Circuit Lab" NAM_MODELS="${nam_SOURCE_DIR}/example_models")
-    target_link_libraries(gcl_app_tests PRIVATE gcl_core juce::juce_audio_utils juce::juce_audio_processors juce::juce_dsp juce::juce_audio_formats juce::juce_recommended_config_flags)
+    target_compile_definitions(gcl_app_tests PRIVATE ${APP_DEFS} NAM_ENABLE_A2_FAST GCL_TESTS=1 JUCE_MODAL_LOOPS_PERMITTED=1 JucePlugin_Name="Circuit" NAM_MODELS="${nam_SOURCE_DIR}/example_models")
+    target_link_libraries(gcl_app_tests PRIVATE gcl_core gcl_art juce::juce_audio_utils juce::juce_audio_processors juce::juce_dsp juce::juce_audio_formats juce::juce_recommended_config_flags)
     add_test(NAME app COMMAND gcl_app_tests)
 endif()

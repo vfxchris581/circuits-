@@ -70,7 +70,7 @@ public:
     void processBlock(juce::AudioBuffer<float>&, juce::MidiBuffer&) override;
     bool isBusesLayoutSupported(const BusesLayout&) const override;
     juce::AudioProcessorEditor* createEditor() override; bool hasEditor() const override { return true; }
-    const juce::String getName() const override { return "Guitar Circuit Lab"; }
+    const juce::String getName() const override { return "Circuit"; }
     bool acceptsMidi() const override { return false; } bool producesMidi() const override { return false; }
     double getTailLengthSeconds() const override { return 0.5; }
     int getNumPrograms() override { return 1; } int getCurrentProgram() override { return 0; } void setCurrentProgram(int) override {}

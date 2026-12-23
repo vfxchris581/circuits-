@@ -153,7 +153,7 @@ std::string Circuit::save() const {
 bool Circuit::load(const std::string& text, Circuit& out, std::string& err) {
     std::istringstream in(text); std::string line; Circuit c; int no = 0; bool ended = false;
     auto fail = [&](const std::string& m) { err = "line " + std::to_string(no) + ": " + m; return false; };
-    if (! std::getline(in, line) || line.rfind("gcl-circuit 1", 0) != 0) { err = "not a Guitar Circuit Lab circuit"; return false; }
+    if (! std::getline(in, line) || line.rfind("gcl-circuit 1", 0) != 0) { err = "not a Circuit file"; return false; }
     while (std::getline(in, line)) {
         ++no; std::istringstream l(line); l.imbue(std::locale::classic()); std::string t;
         if (! (l >> t)) continue;

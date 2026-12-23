@@ -9,7 +9,7 @@ permissions:
   contents: write
 concurrency: { group: "${{ github.ref }}", cancel-in-progress: true }
 env:
-  VERSION: 0.4.0
+  VERSION: 0.5.0
   PLUGINVAL: https://github.com/Tracktion/pluginval/releases/download/v1.0.4
 jobs:
   engine:
@@ -33,7 +33,7 @@ jobs:
         shell: pwsh
         run: |
           Invoke-WebRequest "$env:PLUGINVAL/pluginval_Windows.zip" -OutFile pv.zip; Expand-Archive pv.zip pv
-          $p = Start-Process -Wait -PassThru -NoNewWindow pv/pluginval.exe -ArgumentList '--strictness-level 8 --validate-in-process --skip-gui-tests --validate "build/GuitarCircuitLab_artefacts/Release/VST3/Guitar Circuit Lab.vst3"'
+          $p = Start-Process -Wait -PassThru -NoNewWindow pv/pluginval.exe -ArgumentList '--strictness-level 8 --validate-in-process --skip-gui-tests --validate "build/GuitarCircuitLab_artefacts/Release/VST3/Circuit.vst3"'
           exit $p.ExitCode
       - name: Installer
         shell: pwsh
@@ -41,11 +41,13 @@ jobs:
           if (-not (Get-Command iscc -ErrorAction SilentlyContinue)) { choco install innosetup -y --no-progress; $env:PATH += ';C:\Program Files (x86)\Inno Setup 6' }
           iscc "/DVersion=$env:VERSION" "/DArtefacts=$PWD\build\GuitarCircuitLab_artefacts\Release" installer\windows.iss
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $old = 'C:\Program Files\Common Files\VST3\Guitar Circuit Lab.vst3'; New-Item -ItemType Directory "$old\Contents" | Out-Null; Set-Content "$old\Contents\x.txt" x
           Start-Process -Wait -FilePath (Get-ChildItem dist\*.exe).FullName -ArgumentList '/VERYSILENT /SUPPRESSMSGBOXES'
-          if (-not (Test-Path 'C:\Program Files\Guitar Circuit Lab\Guitar Circuit Lab.exe')) { throw 'app was not installed' }
-          if (-not (Test-Path 'C:\Program Files\Common Files\VST3\Guitar Circuit Lab.vst3')) { throw 'plugin was not installed' }
+          if (-not (Test-Path 'C:\Program Files\Circuit\Circuit.exe')) { throw 'app was not installed' }
+          if (-not (Test-Path 'C:\Program Files\Common Files\VST3\Circuit.vst3')) { throw 'plugin was not installed' }
+          if (Test-Path $old) { throw 'the old-named plugin was left behind' }
       - uses: actions/upload-artifact@v4
-        with: { name: GuitarCircuitLab-Windows, path: dist/*.exe, if-no-files-found: error }
+        with: { name: Circuit-Windows, path: dist/*.exe, if-no-files-found: error }
   macos:
     name: macOS universal (Intel + Apple Silicon)
     runs-on: macos-15-intel
@@ -59,21 +61,25 @@ jobs:
           ctest --test-dir build -C Release --verbose
       - name: Check architectures and minimum macOS
         run: |
-          for f in "Standalone/Guitar Circuit Lab.app/Contents/MacOS/Guitar Circuit Lab" "VST3/Guitar Circuit Lab.vst3/Contents/MacOS/Guitar Circuit Lab"; do
+          for f in "Standalone/Circuit.app/Contents/MacOS/Circuit" "VST3/Circuit.vst3/Contents/MacOS/Circuit"; do
             b="build/GuitarCircuitLab_artefacts/Release/$f"; lipo "$b" -verify_arch x86_64 arm64
             otool -arch x86_64 -l "$b" | grep -A4 -E "LC_BUILD_VERSION|LC_VERSION_MIN_MACOSX"
             otool -arch x86_64 -l "$b" | grep -qE "(minos|version) 10\.15"
           done
+      - name: Check the icon
+        run: |
+          A="build/GuitarCircuitLab_artefacts/Release/Standalone/Circuit.app/Contents"; plutil -p "$A/Info.plist" | grep -E "CFBundleIconFile|CFBundleName|CFBundleIdentifier"
+          iconutil -c iconset "$A/Resources/Icon.icns" -o /tmp/i.iconset; ls -la /tmp/i.iconset; test $(ls /tmp/i.iconset | wc -l) -ge 6
       - name: Start the app on Intel
         run: |
-          "build/GuitarCircuitLab_artefacts/Release/Standalone/Guitar Circuit Lab.app/Contents/MacOS/Guitar Circuit Lab" & P=$!; sleep 8; kill -0 $P; kill $P
+          "build/GuitarCircuitLab_artefacts/Release/Standalone/Circuit.app/Contents/MacOS/Circuit" & P=$!; sleep 8; kill -0 $P; kill $P
       - run: installer/make_dmg.sh build/GuitarCircuitLab_artefacts/Release "$VERSION"
       - name: Validate the VST3
         run: |
           curl -sSLo pv.zip "$PLUGINVAL/pluginval_macOS.zip" && unzip -q pv.zip
-          pluginval.app/Contents/MacOS/pluginval --strictness-level 8 --validate-in-process --skip-gui-tests --validate "$PWD/build/GuitarCircuitLab_artefacts/Release/VST3/Guitar Circuit Lab.vst3"
+          pluginval.app/Contents/MacOS/pluginval --strictness-level 8 --validate-in-process --skip-gui-tests --validate "$PWD/build/GuitarCircuitLab_artefacts/Release/VST3/Circuit.vst3"
       - uses: actions/upload-artifact@v4
-        with: { name: GuitarCircuitLab-macOS, path: dist/*.dmg, if-no-files-found: error }
+        with: { name: Circuit-macOS, path: dist/*.dmg, if-no-files-found: error }
   apple-silicon:
     name: Run the DMG on Apple Silicon
     needs: macos
@@ -81,14 +87,14 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
-        with: { name: GuitarCircuitLab-macOS }
+        with: { name: Circuit-macOS }
       - name: Open the DMG, start the app, validate the plugin
         run: |
           test "$(uname -m)" = arm64
-          hdiutil attach -quiet -mountpoint /tmp/gcl *.dmg; ditto "/tmp/gcl/Guitar Circuit Lab.vst3" "/tmp/Guitar Circuit Lab.vst3"; ditto "/tmp/gcl/Guitar Circuit Lab.app" "/tmp/Guitar Circuit Lab.app"
+          hdiutil attach -quiet -mountpoint /tmp/gcl *.dmg; ditto "/tmp/gcl/Circuit.vst3" "/tmp/Circuit.vst3"; ditto "/tmp/gcl/Circuit.app" "/tmp/Circuit.app"
           curl -sSLo pv.zip "$PLUGINVAL/pluginval_macOS.zip" && unzip -q pv.zip
-          pluginval.app/Contents/MacOS/pluginval --strictness-level 8 --validate-in-process --skip-gui-tests --validate "/tmp/Guitar Circuit Lab.vst3"
-          "/tmp/Guitar Circuit Lab.app/Contents/MacOS/Guitar Circuit Lab" & P=$!; sleep 8; kill -0 $P; kill $P
+          pluginval.app/Contents/MacOS/pluginval --strictness-level 8 --validate-in-process --skip-gui-tests --validate "/tmp/Circuit.vst3"
+          "/tmp/Circuit.app/Contents/MacOS/Circuit" & P=$!; sleep 8; kill -0 $P; kill $P
       - name: Engine tests on Apple Silicon
         run: cmake -B build -DGCL_BUILD_APP=OFF && cmake --build build --parallel && ctest --test-dir build --output-on-failure
   release:
@@ -100,4 +106,4 @@ jobs:
       - uses: actions/download-artifact@v4
         with: { path: dist, merge-multiple: true }
       - env: { GH_TOKEN: "${{ github.token }}" }
-        run: gh release create "$GITHUB_REF_NAME" dist/* --title "Guitar Circuit Lab $GITHUB_REF_NAME" --notes-file docs/RELEASE_NOTES.md
+        run: gh release create "$GITHUB_REF_NAME" dist/* --title "Circuit $GITHUB_REF_NAME" --notes-file docs/RELEASE_NOTES.md
