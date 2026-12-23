@@ -8,7 +8,7 @@ There is no distortion algorithm in this project. The schematic you draw is solv
 
 **[Read the manual](docs/Circuit-Manual.pdf)** (PDF, also in the app under F1).
 
-## What works now (0.7.0)
+## What works now (0.7.1)
 
 - **Circuit solver.** Full nodal analysis with Newton's method, exact elimination of the linear part, trapezoidal integration, DC operating point, small-signal response, harmonic analysis.
 - **Parts.** 20 tube types, 20 diodes and rectifiers, bipolar transistors, JFETs, MOSFETs, op-amps (gain-bandwidth, slew rate and supply clipping), resistors, capacitors, pots, switches, chokes, output and power transformers with core saturation, reactive speaker loads, DC supplies with sag, AC mains.

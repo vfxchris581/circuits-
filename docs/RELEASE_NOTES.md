@@ -48,3 +48,7 @@ See the README for what is included, what is not built yet, and how accuracy was
 - File, New clears the rig; undo brings it back. The last circuit in the chain can now be removed.
 - Fixed: the panel on the right drew two texts on top of each other when a new part was picked up while another was selected.
 - The Bias display fits on one line, and tooltips are easier to read.
+
+## 0.7.1
+
+- Fixed: the finished app and plugin refused every NAM capture with "No config parser registered for architecture". The finished app is now checked with real captures on every build.

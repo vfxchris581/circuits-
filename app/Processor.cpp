@@ -3,6 +3,9 @@
 #include "Editor.h"
 #include "NAM/dsp.h"
 #include "NAM/get_dsp.h"
+#include "NAM/model_config.h"
+#include <cstdio>
+#include <cstdlib>
 #include "Resampler.h"
 
 using juce::String; using juce::ValueTree;
@@ -74,6 +77,7 @@ struct Processor::NamSlot { std::unique_ptr<nam::DSP> dsp; gcl::RateBridge res; 
     void process(double* x, int n) { std::copy(x, x + n, in.begin()); auto run = [this](double* i, double* o, int m) { double *a[1] { i }, *b[1] { o }; dsp->process(a, b, m); }; if (resample) res.process(in.data(), out.data(), n, run); else run(in.data(), out.data(), n); for (int k = 0; k < n; ++k) x[k] = out[(size_t) k] * gain; } };
 struct Processor::Tone { juce::dsp::IIR::Filter<float> lo[2][2], hi[2][2]; juce::dsp::DelayLine<float, juce::dsp::DelayLineInterpolationTypes::Linear> delay[2] { juce::dsp::DelayLine<float, juce::dsp::DelayLineInterpolationTypes::Linear>(4096), juce::dsp::DelayLine<float, juce::dsp::DelayLineInterpolationTypes::Linear>(4096) }; float loNow[2] { 0, 0 }, hiNow[2] { 0, 0 }, dNow[2] { 0, 0 }, gL[2] { 0, 0 }, gR[2] { 0, 0 }; };
 
+static void checkCaptures(Processor&);
 Processor::Processor() : AudioProcessor(BusesProperties().withInput("Guitar", juce::AudioChannelSet::mono()).withOutput("Output", juce::AudioChannelSet::stereo())), juce::Thread("Circuit builder"), params(*this, nullptr, "Params", layout()), tone(std::make_unique<Tone>()) {
     pIn = params.getRawParameterValue("input"); pOut = params.getRawParameterValue("output"); pGate = params.getRawParameterValue("gate"); pOs = params.getRawParameterValue("quality");
     for (int i = 0; i < kMaxBlocks; ++i) { blockOn[(size_t) i] = params.getRawParameterValue("block" + String(i + 1)); volts[(size_t) i] = std::vector<std::atomic<float>>(kMaxNets); refVolts[(size_t) i] = 1; }
@@ -82,6 +86,7 @@ Processor::Processor() : AudioProcessor(BusesProperties().withInput("Guitar", ju
     model.cab.mic[1].on = false; model.cab.mic[1].model = 3; model.cab.mic[1].distanceCm = 12; model.cab.mic[2].on = false; model.cab.mic[2].model = 5; model.cab.mic[2].distanceCm = 60;
     model.cabOn = false;                                     // a fresh page: the guitar passes straight through
     assignSlots(model); assignKnobs(model, true); commit(); startThread(juce::Thread::Priority::normal);
+    if (wrapperType == wrapperType_Standalone) checkCaptures(*this);
 }
 void Processor::reportLatency() { setLatencySamples((int) std::lround(segments.load() * over[0][(size_t) wantOs.load()].latency()) + (namOn ? namLatency.load() : 0)); }
 Processor::~Processor() { cancelPendingUpdate(); signalThreadShouldExit(); notify(); stopThread(10000); delete namPending.exchange(nullptr); delete namCur; auto* s = namRetired.exchange(nullptr); while (s) { auto* n = s->next; delete s; s = n; } }
@@ -146,6 +151,14 @@ void Processor::newRig() { edit([](Rig& r) { Rig n; n.cab.mic[1].on = n.cab.mic[
 bool Processor::continueLast() { const auto t = ValueTree::readFromData(lastSession.getData(), lastSession.getSize()); if (! loadState(t)) return false; lastSession.reset(); return true; }
 static std::unique_ptr<nam::DSP> parseNam(const juce::MemoryBlock& m) {
     auto j = nlohmann::json::parse(std::string((const char*) m.getData(), m.getSize())); nam::DspLoadOptions o; o.prewarm = false; return nam::get_dsp(j, o);
+}
+// Circuit --check-captures <files>: loads captures in the finished app and reports, then quits. The linker may drop a capture
+// format from the app while the tests, which are linked differently, still have it. Only the shipped program can tell.
+static void checkCaptures(Processor& p) {
+    if (juce::JUCEApplicationBase::getInstance() == nullptr) return; const auto args = juce::JUCEApplicationBase::getCommandLineParameterArray(); if (args.isEmpty() || args[0] != "--check-captures") return; int bad = 0;
+    for (const char* n : { "WaveNet", "LSTM", "ConvNet", "Linear", "Sequential", "SlimmableContainer" }) { const bool ok = nam::ConfigParserRegistry::instance().has(n); bad += ! ok; std::printf("%s format %s\n", ok ? "ok     " : "MISSING", n); }
+    for (int i = 1; i < args.size(); ++i) { const juce::File f(juce::File::getCurrentWorkingDirectory().getChildFile(args[i])); const auto e = p.loadNam(f); bad += e.isNotEmpty(); std::printf("%s %s %s\n", e.isEmpty() ? "ok     " : "FAILED ", f.getFileName().toRawUTF8(), e.toRawUTF8()); }
+    std::fflush(stdout); std::_Exit(bad != 0);
 }
 String Processor::loadNam(const juce::File& f) {
     juce::MemoryBlock m; if (! f.loadFileAsData(m) || m.getSize() == 0) return "That file could not be read."; if (m.getSize() > 64 * 1024 * 1024) return "That file is too large to be a NAM capture.";
