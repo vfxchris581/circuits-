@@ -38,3 +38,13 @@ See the README for what is included, what is not built yet, and how accuracy was
 
 - Gear view: your whole chain as pedals, amp heads and a speaker cabinet with working controls. The button is at the right of the chain.
 - Double-click a piece of gear to open its circuit. Right-click to choose a finish; it is saved with the rig.
+
+## 0.7.0
+
+- Tuner with standard, meter and strobe displays, 20 tunings, adjustable reference pitch and mute. Press Tuner or T.
+- The app opens on a fresh page. "Continue where I left off" brings back the last session. In a recording program, your project opens as before.
+- 26 factory presets and six templates, matched in loudness. Save your own under My presets.
+- PDF manual, in the app (F1), in the installer and in the DMG.
+- File, New clears the rig; undo brings it back. The last circuit in the chain can now be removed.
+- Fixed: the panel on the right drew two texts on top of each other when a new part was picked up while another was selected.
+- The Bias display fits on one line, and tooltips are easier to read.

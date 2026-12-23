@@ -17,6 +17,7 @@ codesign "${OPTS[@]}" --entitlements "$STAGE/entitlements.plist" "$STAGE/Circuit
 codesign "${OPTS[@]}" "$STAGE/Circuit.vst3"
 codesign --verify --strict "$STAGE/Circuit.app"; codesign --verify --strict "$STAGE/Circuit.vst3"
 rm "$STAGE/entitlements.plist"
+cp "$ROOT/docs/Circuit-Manual.pdf" "$STAGE/Circuit Manual.pdf"
 ln -s /Applications "$STAGE/Applications"; ln -s /Library/Audio/Plug-Ins/VST3 "$STAGE/VST3 Plug-Ins"
 cat > "$STAGE/Install.txt" <<T
 Drag "Circuit.app" onto Applications.
@@ -25,5 +26,6 @@ If you had version 0.4.0 or older, delete "Guitar Circuit Lab.app" and "Guitar C
 from the same two folders first. Your projects and settings are kept.
 If macOS says the app cannot be checked, open System Settings (or System Preferences),
 Privacy and Security, and choose Open Anyway.
+Circuit Manual.pdf explains everything else. In the app, press F1 to open it.
 T
 hdiutil create -volname "Circuit" -srcfolder "$STAGE" -fs HFS+ -format UDZO -ov "$ROOT/dist/Circuit-$VERSION-macOS-universal.dmg"

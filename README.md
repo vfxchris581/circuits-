@@ -6,7 +6,9 @@ Called Guitar Circuit Lab up to version 0.4.0. The plugin ID, session format and
 
 There is no distortion algorithm in this project. The schematic you draw is solved as an electrical network at every sample, and the sound is the voltage at the output jack.
 
-## What works now (0.6.0)
+**[Read the manual](docs/Circuit-Manual.pdf)** (PDF, also in the app under F1).
+
+## What works now (0.7.0)
 
 - **Circuit solver.** Full nodal analysis with Newton's method, exact elimination of the linear part, trapezoidal integration, DC operating point, small-signal response, harmonic analysis.
 - **Parts.** 20 tube types, 20 diodes and rectifiers, bipolar transistors, JFETs, MOSFETs, op-amps (gain-bandwidth, slew rate and supply clipping), resistors, capacitors, pots, switches, chokes, output and power transformers with core saturation, reactive speaker loads, DC supplies with sag, AC mains.
@@ -19,6 +21,9 @@ There is no distortion algorithm in this project. The schematic you draw is solv
 - **Easy mode.** Splits any circuit into numbered stages, explains each stage and part in plain words, and guides you through building a circuit part by part with glowing outlines. The explanations are worked out from the wiring, so they also cover circuits you change or draw.
 - **Drag and drop.** Carry a part from the list onto the bench. Everything it can connect to lights up: drop it on a wire to put it in line, on a tube to swap it, on a resistor to put it alongside, or on a pin to connect it.
 - **Chain in any order.** Up to ten circuits, a NAM capture and the cabinet stage (three mics, two IR loaders). Drag a card to move it; circuits keep running, so delay and reverb tails survive. Levels between pedals and amp stages are matched automatically, like an effects loop.
+- **Fresh page.** The standalone app opens blank, with buttons for templates, presets, drawing, guided builds, files and your last session.
+- **Presets.** 26 factory presets in five styles and six templates, all matched in loudness, plus your own.
+- **Tuner.** Standard, meter and strobe displays, 20 tunings from chromatic to 8-string and bass, A4 from 420 to 460 Hz. On synthetic guitar strings it reads within 1 cent; the test is in `tests/test_app.cpp`.
 - **Gear view.** The chain as real-looking equipment: pedals, amp heads with glowing tubes, and the cabinet you picked, with working knobs, switches and lights. A preamp followed by a power amp shares one head. Ten pedal finishes and five amp finishes. All faces are original designs.
 - **Background picture.** Shown behind the whole window; switch it off in the File menu. Light graphics also turns it off.
 - **Displays.** Frequency and phase response, harmonics, oscilloscope, spectrum, bias table.
@@ -53,6 +58,10 @@ That shows the equations are solved correctly. How closely the equations match r
 - Semiconductor and op-amp values are typical datasheet figures.
 - **Speakers, cabinets and microphones are approximations of published curves, not measurements.** Load a measured IR when you need a specific cabinet.
 - Circuits in the chain pass voltage forward only. Loading between two blocks is set by the source resistance of the next input jack. Merge two circuits into one block for full interaction.
+
+## Tutorial and manual
+
+`tools/manual.py` builds the PDF manual, and `tools/tutorial.py` records the video tutorial from the running app (Linux, `-DGCL_FILM=ON`). The guitar in the video is synthetic, from `tests/Guitar.h`; the narration is a synthetic voice.
 
 ## Build
 

@@ -1,6 +1,7 @@
 #pragma once
 #include <JuceHeader.h>
 namespace look {
+inline juce::uint32 (*nowMs)() noexcept = juce::Time::getMillisecondCounter;   // the tutorial recorder runs the interface on its own clock
 using juce::Colour;
 const Colour bench { 0xff14181b }, panel { 0xff1c2226 }, raised { 0xff283036 }, line { 0xff39434a }, ink { 0xffece5d6 }, dim { 0xff96a0a3 }, copper { 0xffe0935a }, glow { 0xffffb060 }, volt { 0xff83cfa5 }, bad { 0xffef6a5b }, sky { 0xff78b7d8 };
 inline juce::Font font(float h, bool bold = false) { return juce::Font(juce::FontOptions(h, bold ? juce::Font::bold : juce::Font::plain)); }

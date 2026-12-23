@@ -18,7 +18,7 @@ struct Rig {
     IrSlot ir[2];
     juce::String namName; juce::MemoryBlock namFile; bool namOn = false; float namIn = 0, namOut = 0;
     // `blocks` is always in playing order. The capture and the cabinet can stand anywhere between them.
-    int namAt = 99, cabAt = 99; bool cabFirst = false;       // number of circuits in front of each; 99 = after them all
+    int namAt = 99, cabAt = 99; bool cabFirst = false; float trim = 0;       // trim: preset level match in dB. number of circuits in front of each; 99 = after them all
     std::vector<int> chain() const;                          // block indices, kNamItem and kCabItem, in playing order
     void setChain(const std::vector<int>&);
     int insert(Block, int chainPosition);                    // returns the new block's index
@@ -48,6 +48,10 @@ public:
     juce::String loadIr(int slot, const juce::File&);
     juce::RangedAudioParameter* knobFor(const gcl::Component&) const;
     void setKnob(int block, int uid, double pos);           // moves a pot, through the host parameter
+    void applyRig(Rig, const std::vector<bool>& on, float gateDb);      // presets: one undo step; files already loaded stay available
+    void newRig(); bool hasLastSession() const { return ! lastSession.isEmpty(); } bool continueLast();      // the standalone app opens on a fresh page and keeps the previous session on offer
+    bool pretendStandalone = false; void markOpened() { opened = true; }
+    std::atomic<bool> tunerMute { false }; static constexpr int kTune = 1 << 16; std::vector<std::atomic<float>> tuneIn = std::vector<std::atomic<float>>(kTune); std::atomic<long long> tunePos { 0 };      // the raw input, ahead of level and gate
     juce::ValueTree saveState(); bool loadState(const juce::ValueTree&);
 
     // ---- results for the display ----
@@ -87,7 +91,7 @@ private:
     void cabinetStage(int n, double sr);
     void processChunk(juce::AudioBuffer<float>&, int start, int n);
 
-    Rig model; std::vector<juce::String> undoStack, redoStack; juce::String lastMerge; juce::uint32 lastEditMs = 0;
+    bool opened = false; juce::MemoryBlock lastSession; std::atomic<float> trimG { 1 }; Rig model; std::vector<juce::String> undoStack, redoStack; juce::String lastMerge; juce::uint32 lastEditMs = 0;
     juce::String circuitsText() const; void restoreText(const juce::String&);
 
     mutable juce::CriticalSection lock;                      // never taken by the audio thread

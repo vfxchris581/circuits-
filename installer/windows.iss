@@ -30,7 +30,9 @@ Type: filesandordirs; Name: "{commonprograms}\Guitar Circuit Lab"
 [Files]
 Source: "{#Artefacts}\Standalone\Circuit.exe"; DestDir: "{app}"; Components: app; Flags: ignoreversion
 Source: "{#Artefacts}\VST3\Circuit.vst3\*"; DestDir: "{commoncf64}\VST3\Circuit.vst3"; Components: vst3; Flags: ignoreversion recursesubdirs
+Source: "..\docs\Circuit-Manual.pdf"; DestDir: "{app}"; DestName: "Circuit Manual.pdf"; Flags: ignoreversion
 [Icons]
+Name: "{group}\Circuit Manual"; Filename: "{app}\Circuit Manual.pdf"
 Name: "{group}\Circuit"; Filename: "{app}\Circuit.exe"; Components: app
 [Run]
 Filename: "{app}\Circuit.exe"; Description: "Start Circuit"; Flags: nowait postinstall skipifsilent; Components: app

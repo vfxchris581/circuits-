@@ -45,7 +45,7 @@ void Rig::remove(int i) { if (i < 0 || i >= (int) blocks.size()) return; auto o 
 
 // ---------------------------------------------------------------- saved form
 ValueTree Rig::toTree() const {
-    ValueTree t("Rig"); t.setProperty("version", 2, nullptr); t.setProperty("namAt", namAt, nullptr); t.setProperty("cabAt", cabAt, nullptr); t.setProperty("cabFirst", cabFirst, nullptr);
+    ValueTree t("Rig"); t.setProperty("version", 2, nullptr); t.setProperty("namAt", namAt, nullptr); t.setProperty("cabAt", cabAt, nullptr); t.setProperty("cabFirst", cabFirst, nullptr); t.setProperty("trim", trim, nullptr);
     for (auto& b : blocks) { ValueTree c("Block"); c.setProperty("on", b.on, nullptr); c.setProperty("slot", b.slot, nullptr); if (b.finish >= 0) c.setProperty("finish", b.finish, nullptr); if (b.guide.isNotEmpty()) { c.setProperty("guide", b.guide, nullptr); c.setProperty("pending", b.pending, nullptr); } c.setProperty("circuit", String::fromUTF8(b.circuit.save().c_str()), nullptr); t.appendChild(c, nullptr); }
     ValueTree k("Cabinet"); k.setProperty("on", cabOn, nullptr); k.setProperty("speaker", cab.speaker, nullptr); k.setProperty("box", cab.box, nullptr); k.setProperty("back", cab.back, nullptr); k.setProperty("room", cab.room, nullptr); k.setProperty("roomSize", cab.roomSize, nullptr); k.setProperty("align", cab.align, nullptr); k.setProperty("cone", coneDrive, nullptr);
     for (auto& m : cab.mic) { ValueTree q("Mic"); q.setProperty("on", m.on, nullptr); q.setProperty("model", m.model, nullptr); q.setProperty("driver", m.driver, nullptr); q.setProperty("off", m.offCentre, nullptr); q.setProperty("dist", m.distanceCm, nullptr); q.setProperty("height", m.heightCm, nullptr); q.setProperty("angle", m.angleDeg, nullptr); q.setProperty("level", m.level, nullptr); q.setProperty("pan", m.pan, nullptr); q.setProperty("invert", m.invert, nullptr); k.appendChild(q, nullptr); }
@@ -57,7 +57,7 @@ ValueTree Rig::toTree() const {
 bool Rig::fromTree(const ValueTree& t, Rig& out) {
     if (! t.hasType("Rig")) return false;
     Rig r; int slot = 0; auto num = [](const ValueTree& q, const char* id, double d) { const double v = (double) q.getProperty(id, d); return std::isfinite(v) ? v : d; };
-    r.namAt = juce::jlimit(0, 99, (int) num(t, "namAt", 99)); r.cabAt = juce::jlimit(0, 99, (int) num(t, "cabAt", 99)); r.cabFirst = t.getProperty("cabFirst", false);
+    r.namAt = juce::jlimit(0, 99, (int) num(t, "namAt", 99)); r.cabAt = juce::jlimit(0, 99, (int) num(t, "cabAt", 99)); r.cabFirst = t.getProperty("cabFirst", false); r.trim = (float) juce::jlimit(-40., 40., num(t, "trim", 0));
     for (auto c : t) {
         if (c.hasType("Block") && r.blocks.size() < (size_t) kMaxBlocks) { Block b; std::string e; b.on = c.getProperty("on", true); b.slot = c.getProperty("slot", (int) r.blocks.size()); b.finish = juce::jlimit(-1, 99, (int) num(c, "finish", -1)); b.guide = c["guide"].toString(); b.pending = c.getProperty("pending", false); if (! gcl::Circuit::load(c["circuit"].toString().toStdString(), b.circuit, e)) return false; if (b.guide.isNotEmpty()) b.circuit.uidFloor = gcl::kGuideIds; r.blocks.push_back(std::move(b)); }
         else if (c.hasType("Cabinet")) {
@@ -80,8 +80,7 @@ Processor::Processor() : AudioProcessor(BusesProperties().withInput("Guitar", ju
     for (int i = 0; i < kKnobs; ++i) knob[(size_t) i] = params.getParameter(knobId(i));
     for (int i = 0; i < 2; ++i) { irL[i] = irR[i] = 0; irDelay[i] = 0; irLo[i] = 20; irHi[i] = 20000; }
     model.cab.mic[1].on = false; model.cab.mic[1].model = 3; model.cab.mic[1].distanceCm = 12; model.cab.mic[2].on = false; model.cab.mic[2].model = 5; model.cab.mic[2].distanceCm = 60;
-    auto lib = [](const char* n) { for (auto& e : gcl::library()) if (e.name == n) return e.make(); return gcl::Circuit(); };
-    model.blocks.push_back({ lib("British 2203-style preamp"), true, -1 }); model.blocks.push_back({ lib("British 50 W power amp (2x EL34)"), true, -1 });
+    model.cabOn = false;                                     // a fresh page: the guitar passes straight through
     assignSlots(model); assignKnobs(model, true); commit(); startThread(juce::Thread::Priority::normal);
 }
 void Processor::reportLatency() { setLatencySamples((int) std::lround(segments.load() * over[0][(size_t) wantOs.load()].latency()) + (namOn ? namLatency.load() : 0)); }
@@ -114,7 +113,8 @@ int Processor::addCircuit(gcl::Circuit c, const std::string& category, const Str
     const bool time = category.find("delay") != std::string::npos || category.find("modulation") != std::string::npos; int at = lastCircuit + 1;
     if (category.rfind("Pedals", 0) == 0) at = ! time ? (firstAmp >= 0 ? firstAmp : lastCircuit + 1) : firstPower > firstAmp ? firstPower : firstAmp >= 0 && firstPower >= 0 ? cabPos + 1 : lastCircuit + 1;   // drives in front, time effects between preamp and power amp or after the cabinet
     else if (category == "Preamps" && firstPower >= 0) at = firstPower;
-    int id = -1; edit([&](Rig& r) { id = r.insert({ std::move(c), true, -1, guide, guide.isNotEmpty() }, at); }); return id;
+    const bool firstRealAmp = category.rfind("Pedals", 0) != 0 && firstAmp < 0 && ! model.cabOn && ! model.ir[0].on && ! model.ir[1].on;
+    int id = -1; edit([&](Rig& r) { if (firstRealAmp) r.cabOn = true; /* an amp needs a speaker */ id = r.insert({ std::move(c), true, -1, guide, guide.isNotEmpty() }, at); }); return id;
 }
 void Processor::commit() { { const juce::ScopedLock l(lock); shared = model; ++sharedVersion; ++analysisWanted; } notify(); }
 String Processor::circuitsText() const { auto r = model; for (auto& b : r.blocks) for (auto& p : b.circuit.parts) if (p.kind == gcl::Kind::Pot) p.params["pos"] = knobValue(p); for (auto& s : r.ir) s.wav.reset(); r.namFile.reset(); return r.toTree().toXmlString(juce::XmlElement::TextFormat().singleLine()); }
@@ -136,6 +136,14 @@ void Processor::setKnob(int b, int uid, double pos) {
     if (auto* p = knobFor(*c)) p->setValueNotifyingHost((float) juce::jlimit(0.0, 1.0, pos)); else edit([&](Rig& r) { r.blocks[(size_t) b].circuit.find(uid)->params["pos"] = pos; }, true, "pos" + String(uid));
     notify();
 }
+void Processor::applyRig(Rig n, const std::vector<bool>& on, float gate) {
+    edit([&](Rig& r) { for (int i = 0; i < 2; ++i) if (n.ir[i].wav.isEmpty()) { n.ir[i] = r.ir[i]; n.ir[i].on = false; } if (n.namFile.isEmpty()) { n.namFile = r.namFile; n.namName = r.namName; n.namIn = r.namIn; n.namOut = r.namOut; n.namOn = false; }
+        for (auto& b : n.blocks) { b.slot = -1; for (auto& p : b.circuit.parts) if (p.kind == gcl::Kind::Pot) p.params["knob"] = 0; } r = std::move(n); });
+    for (size_t i = 0; i < on.size() && i < model.blocks.size(); ++i) if (! on[i]) onParam((int) i)->setValueNotifyingHost(0);
+    auto* g = params.getParameter("gate"); g->setValueNotifyingHost(g->convertTo0to1(gate));
+}
+void Processor::newRig() { edit([](Rig& r) { Rig n; n.cab.mic[1].on = n.cab.mic[2].on = false; n.cab.mic[1].model = 3; n.cab.mic[1].distanceCm = 12; n.cab.mic[2].model = 5; n.cab.mic[2].distanceCm = 60; n.cabOn = false; for (int i = 0; i < 2; ++i) { n.ir[i] = r.ir[i]; n.ir[i].on = false; } n.namFile = r.namFile; n.namName = r.namName; r = std::move(n); }); auto* g = params.getParameter("gate"); g->setValueNotifyingHost(g->convertTo0to1(-100)); }
+bool Processor::continueLast() { const auto t = ValueTree::readFromData(lastSession.getData(), lastSession.getSize()); if (! loadState(t)) return false; lastSession.reset(); return true; }
 static std::unique_ptr<nam::DSP> parseNam(const juce::MemoryBlock& m) {
     auto j = nlohmann::json::parse(std::string((const char*) m.getData(), m.getSize())); nam::DspLoadOptions o; o.prewarm = false; return nam::get_dsp(j, o);
 }
@@ -163,8 +171,11 @@ bool Processor::loadState(const ValueTree& t) {
     if (auto p = t.getChildWithName("Params"); p.isValid()) params.replaceState(p);
     model = std::move(r); assignKnobs(model, true); undoStack.clear(); redoStack.clear(); commit(); return true;
 }
-void Processor::getStateInformation(juce::MemoryBlock& m) { juce::MemoryOutputStream o(m, false); saveState().writeToStream(o); }
-void Processor::setStateInformation(const void* d, int n) { loadState(ValueTree::readFromData(d, (size_t) n)); }
+void Processor::getStateInformation(juce::MemoryBlock& m) { if (! lastSession.isEmpty() && model.blocks.empty()) { m = lastSession; return; }      // closed again without touching anything: the previous session is still the last one
+    juce::MemoryOutputStream o(m, false); saveState().writeToStream(o); }
+void Processor::setStateInformation(const void* d, int n) {
+    if ((wrapperType == wrapperType_Standalone || pretendStandalone) && ! opened) { const auto t = ValueTree::readFromData(d, (size_t) n); if (t.hasType("GuitarCircuitLab")) { liteGraphics = t["lite"]; uiW = juce::jlimit(1000, 4000, (int) t.getProperty("w", 1280)); uiH = juce::jlimit(640, 3000, (int) t.getProperty("h", 820)); bool any = false; for (auto c : t.getChildWithName("Rig")) any |= c.hasType("Block"); if (any) lastSession.replaceAll(d, (size_t) n); } return; }
+    loadState(ValueTree::readFromData(d, (size_t) n)); }
 
 // ---------------------------------------------------------------- builder thread
 void Processor::run() { while (! threadShouldExit()) { rebuild(); if (analysisDone != analysisWanted) analyse(); wait(8); } }
@@ -197,7 +208,7 @@ void Processor::rebuild() {
 }
 void Processor::refreshImpulses(const Rig& r, double rate) {
     auto db = [](float x) { return juce::Decibels::decibelsToGain(x); };
-    cone = r.coneDrive; speakerIdx = r.cab.speaker; cabOn = r.cabOn;
+    trimG = db(r.trim); cone = r.coneDrive; speakerIdx = r.cab.speaker; cabOn = r.cabOn;
     { Rig k; k.cab = r.cab; const auto key = (k.toTree().getChildWithName("Cabinet").toXmlString() + String(rate)).toStdString();
       if (key != cabKey) { cabKey = key; auto ir = gcl::makeCabinetIr(r.cab, rate); juce::AudioBuffer<float> b(2, (int) ir.l.size()); b.copyFrom(0, 0, ir.l.data(), b.getNumSamples()); b.copyFrom(1, 0, ir.r.data(), b.getNumSamples()); cabConv.loadImpulseResponse(std::move(b), rate, juce::dsp::Convolution::Stereo::yes, juce::dsp::Convolution::Trim::no, juce::dsp::Convolution::Normalise::no); } }
     for (int i = 0; i < 2; ++i) { auto& s = r.ir[i]; const float a = (s.pan + 1) * juce::MathConstants<float>::pi / 4, g = db(s.level) * (s.invert ? -1.f : 1.f) * 1.41421f; irL[i] = g * std::cos(a); irR[i] = g * std::sin(a); irDelay[i] = s.delayMs; irLo[i] = s.lowCut; irHi[i] = s.highCut;
@@ -266,7 +277,7 @@ void Processor::cabinetStage(int n, double sr) {
 void Processor::processChunk(juce::AudioBuffer<float>& b, int at, int n) {
     // A new oversampling rate is adopted only once every circuit has been rebuilt for it.
     if (const int w = wantOs; w != osNow) osNow = w;
-    auto* in = b.getReadPointer(0, at); double pk = 0; int sp = scopePos.load(std::memory_order_relaxed);
+    auto* in = b.getReadPointer(0, at); double pk = 0; { const auto w = tunePos.load(std::memory_order_relaxed); for (int i = 0; i < n; ++i) tuneIn[(size_t) ((w + i) & (kTune - 1))].store(std::isfinite(in[i]) ? in[i] : 0.f, std::memory_order_relaxed); tunePos.store(w + n, std::memory_order_release); } int sp = scopePos.load(std::memory_order_relaxed);
     const double ti = juce::Decibels::decibelsToGain(pIn->load()), th = pGate->load(), sr = getSampleRate(), rel = std::exp(-1 / (sr * .12)), att = 1 - std::exp(-1 / (sr * .002)), dec = 1 - std::exp(-1 / (sr * .05)), thr = juce::Decibels::decibelsToGain(th, -100.);
     for (int i = 0; i < n; ++i) { double x = std::isfinite(in[i]) ? in[i] : 0; pk = std::max(pk, std::abs(x)); gIn += .002 * (ti - gIn); if (th > -99.5) { gateEnv = std::max(std::abs(x), gateEnv * rel); const double w = gateEnv > thr ? 1 : std::pow(gateEnv / thr, 3); gateGain += (w > gateGain ? att : dec) * (w - gateGain); } else gateGain = 1; mono[(size_t) i] = x * gIn * gateGain; scopeIn[(size_t) ((sp + i) & (kScope - 1))].store((float) mono[(size_t) i], std::memory_order_relaxed); }
     if (auto* p = namPending.exchange(nullptr)) { if (namCur) { namCur->next = namRetired.load(); while (! namRetired.compare_exchange_weak(namCur->next, namCur)) {} } namCur = p; }
@@ -296,10 +307,10 @@ void Processor::processChunk(juce::AudioBuffer<float>& b, int at, int n) {
     if (! stereo) { for (int c = 0; c < 2; ++c) for (int i = 0; i < n; ++i) sum.setSample(c, i, (float) mono[(size_t) i]); }
     // A new playing order is adopted behind a few milliseconds of fade; every circuit keeps its state.
     const double fadeTo = order.load(std::memory_order_acquire) == now ? 1 : 0, fadeStep = 1 / (sr * .006);
-    const double to = juce::Decibels::decibelsToGain(pOut->load()); float opk = 0; const int outs = getTotalNumOutputChannels();
+    const double to = tunerMute ? 0 : juce::Decibels::decibelsToGain(pOut->load()) * trimG; float opk = 0; const int outs = getTotalNumOutputChannels();
     for (int i = 0; i < n; ++i) { gOut += .002 * (to - gOut); chainGain = fadeTo > chainGain ? std::min(fadeTo, chainGain + fadeStep) : std::max(fadeTo, chainGain - fadeStep); const float og = (float) (gOut * chainGain); float l = sum.getSample(0, i) * og, r = sum.getSample(1, i) * og; if (! std::isfinite(l)) l = 0; if (! std::isfinite(r)) r = 0; l = juce::jlimit(-4.f, 4.f, l); r = juce::jlimit(-4.f, 4.f, r); if (outs > 1) { b.setSample(0, at + i, l); b.setSample(1, at + i, r); } else b.setSample(0, at + i, .5f * (l + r)); opk = std::max({ opk, std::abs(l), std::abs(r) }); scopeOut[(size_t) ((sp + i) & (kScope - 1))].store(.5f * (l + r), std::memory_order_relaxed); }
     if (fadeTo == 0 && chainGain == 0) { orderUsed = order.load(); endGain.fill(0); }
     scopePos.store((sp + n) & (kScope - 1), std::memory_order_release); inPeak = std::max((float) pk, inPeak * .93f); outPeak = std::max(opk, outPeak * .93f);
 }
-juce::AudioProcessorEditor* Processor::createEditor() { return new Editor(*this); }
+juce::AudioProcessorEditor* Processor::createEditor() { opened = true; return new Editor(*this); }
 juce::AudioProcessor* JUCE_CALLTYPE createPluginFilter() { return new Processor(); }
